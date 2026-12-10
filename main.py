@@ -18,6 +18,7 @@ from pathlib import Path
 
 from calibration import Calibration
 from cameraman import Cameraman
+from director import Director
 from feed import FrameFeed
 from gallery import page_url, qr_text, serve
 from photo import LOW_DISK_MB, clock_ok, free_mb, purge
@@ -77,6 +78,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--stamp", action="store_true", help="写真の右下に日付を入れる")
     p.add_argument("--keep-hours", type=float, default=0.0, help="これより古い写真を消す（時間、0 で消さない）")
     p.add_argument("--resolution", choices=["full", "half"], default="full")
+    p.add_argument("--shots", type=int, default=2, help="1 組で撮る枚数（2 枚目からはポーズを変えて撮る）")
+    p.add_argument("--style", default="", help="撮りたい写真のイメージ（ANTHROPIC_API_KEY があれば AI がポーズを考える）")
     p.add_argument("--data-dir", type=Path, default=None, help="写真とキャリブレーションの保存先")
     p.add_argument("--no-live", dest="live", action="store_false",
                    help="ギャラリーで「Palmimo の目」（カメラの映像）を配らない")
@@ -191,7 +194,10 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             feed.start()
             self_check(feed, finder, monitor)
-            man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor, trail=trail)
+            director = Director(args.style)
+            logger.info("AI の演出: %s", f"あり（{director.style or '指定なし'}）" if director.enabled
+                        else "なし（ANTHROPIC_API_KEY を入れると、AI がポーズを考えて講評します）")
+            man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor, trail=trail, director=director)
             if args.mode == "check":
                 run_check(man)
                 shutdown.park(robot)  # 点検はおしまい。トルクを抜いて、ギャラリーだけ「停止」まで開けておく

@@ -133,7 +133,7 @@ class World:
         self.motion = None
 
     def __getattr__(self, name):  # backward / forward / rotate_* / wave / clap
-        if name in {"backward", "forward", "rotate_right", "rotate_left", "wave", "clap"}:
+        if name in {"backward", "forward", "rotate_right", "rotate_left", "wave", "clap", "nod"}:
             def start():
                 self.motion = name
                 self.moves.append(name)

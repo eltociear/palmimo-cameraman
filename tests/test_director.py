@@ -1,0 +1,176 @@
+"""ポーズ撮り・講評・AI の演出（Claude はにせものの client で代用。通信しない）。"""
+
+from __future__ import annotations
+
+import json
+import time
+from types import SimpleNamespace
+
+import numpy as np
+
+import lines as L
+from calibration import Calibration
+from cameraman import Cameraman
+from director import Director, review_offline
+from tests.sim import Person, World, args
+
+
+class FakeClient:
+    """client.beta.messages.create だけある、にせの Anthropic。answers を順に返す。"""
+
+    def __init__(self, *answers, delay: float = 0.0, stop_reason: str = "end_turn"):
+        self.answers = list(answers)
+        self.delay = delay
+        self.stop_reason = stop_reason
+        self.requests: list[dict] = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+
+    def create(self, **kw):
+        self.requests.append(kw)
+        if self.delay:
+            time.sleep(self.delay)
+        answer = self.answers.pop(0) if self.answers else {}
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(stop_reason=self.stop_reason,
+                               content=[SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))])
+
+
+def make(world: World, tmp_path, director=None, **over) -> Cameraman:
+    cal = Calibration(hfov=world.hfov, vfov=world.vfov, yaw_sign=world.yaw_sign, pitch_sign=world.pitch_sign,
+                      rotate_sign=world.rotate_sign, rotate_deg_per_s=world.rotate_rate)
+    return Cameraman(world, world, world, tmp_path, args(**over), cal, clock=world.clock, director=director)
+
+
+FRAME = np.zeros((720, 1280, 3), np.uint8)
+
+
+def test_pose_shots_offline_take_several_photos_with_poses(tmp_path):
+    w = World([Person(-3, smile=0.9), Person(3, smile=0.9)])
+    m = make(w, tmp_path, shots=3)
+    assert m.compose()
+    shots = m.photo_session()
+    assert len(shots) == 3 and len(list(tmp_path.glob("*.jpg"))) == 3
+    assert L.POSES[0] in w.said and L.POSES[1] in w.said
+    assert L.shots_done(3) in w.said
+    reviews = [t for t in w.said if t in (L.REVIEW_SMILE_BIG, L.REVIEW_EYES_ALL, L.REVIEW_CENTERED, L.REVIEW_BRIGHT,
+                                          *L.REVIEW_ANY)]
+    assert len(reviews) == 3 and len(set(reviews)) == 3  # 同じ講評をくり返さない
+    assert any(t.startswith("みんな") or "一枚" in t or "まん中" in t or "明る" in t for t in w.said)  # 講評
+
+
+def test_pose_shot_does_not_wait_for_smiles(tmp_path):
+    """変顔やびっくり顔を頼んだのに、笑うまで待って時間切れにならない。"""
+    w = World([Person(0, smile=0.0)])
+    m = make(w, tmp_path, shots=2, smile_timeout=30.0)
+    assert m.compose()
+    t0 = w.t
+    m.shoot()  # 1 枚目は笑顔を待つ（30 秒で時間切れ）
+    first = w.t - t0
+    t1 = w.t
+    m.shoot(pose=L.POSES[2])
+    assert w.t - t1 < first - 20
+
+
+def test_pose_shots_stop_when_the_group_left(tmp_path):
+    w = World([Person(0, smile=0.9)])
+    m = make(w, tmp_path, shots=4)
+    assert m.compose()
+    orig = m.celebrate
+
+    def leave(shot):
+        orig(shot)
+        w.people.clear()
+
+    m.celebrate = leave
+    assert len(m.photo_session()) == 1
+
+
+def test_ai_pose_and_review_are_spoken_and_drive_the_next_pose(tmp_path):
+    client = FakeClient({"advice": "みんなで指でハートを作ってみて"},
+                        {"good_point": "ハートがそろってかわいい", "next_pose": "つぎは手をつないでみて"},
+                        {"good_point": "なかよしな感じが出てる", "next_pose": "つぎは上を見てみて"})
+    d = Director("韓国風のおしゃれな写真", client=client)
+    w = World([Person(-3, smile=0.9), Person(3, smile=0.9)])
+    m = make(w, tmp_path, director=d, shots=2)
+    assert m.compose()
+    m.photo_session()
+    said = w.said
+    assert said.index("みんなで指でハートを作ってみて") < said.index("ハートがそろってかわいい") < said.index(
+        "つぎは手をつないでみて") < said.index("なかよしな感じが出てる")
+    req = client.requests[0]
+    assert req["model"] == "claude-opus-5-5" and req["fallbacks"] == "default"
+    assert req["output_config"]["format"]["type"] == "json_schema"
+    assert "韓国風" in req["messages"][0]["content"][1]["text"]
+    assert req["messages"][0]["content"][0]["type"] == "image"
+
+
+def test_slow_or_failing_ai_falls_back_and_is_switched_off(tmp_path):
+    slow = Director("", client=FakeClient({"advice": "おそい"}, delay=1.0), timeout=0.1)
+    assert slow.pose(FRAME, 2) is None
+    broken = Director("", client=FakeClient(RuntimeError("401"), RuntimeError("401"), RuntimeError("401")))
+    for _ in range(3):
+        assert broken.review(FRAME, 2) is None
+    assert not broken.enabled  # 3 回続けて失敗したら、もう頼まない（毎回 10 秒待たせない）
+
+
+def test_ai_refusal_or_long_answer_is_not_spoken():
+    assert Director("", client=FakeClient({"advice": "x"}, stop_reason="refusal")).pose(FRAME, 1) is None
+    assert Director("", client=FakeClient({"advice": "あ" * 80})).pose(FRAME, 1) is None
+
+
+def test_no_key_means_no_ai(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert not Director("なんでも").enabled
+
+
+def test_offline_review_picks_something_true():
+    assert review_offline(3, 0.9, 0, 128, 0.2).good_point == L.REVIEW_SMILE_BIG
+    assert review_offline(3, 0.3, 0, 128, 0.2).good_point == L.REVIEW_EYES_ALL
+    assert review_offline(1, 0.3, 0, 128, 0.01).good_point == L.REVIEW_CENTERED
+    assert review_offline(1, 0.3, 1, 60, 0.3).good_point == L.REVIEW_ANY[0]
+    used = {L.REVIEW_SMILE_BIG}
+    assert review_offline(3, 0.9, 1, 60, 0.3, used).good_point == L.REVIEW_ANY[0]
+
+
+def test_real_sdk_builds_the_request_and_parses_the_answer():
+    """本物の anthropic SDK で、リクエストの組み立てと答えの読み取りが通る（ローカルのにせサーバー相手）。"""
+    import http.server
+    import threading
+
+    import anthropic
+
+    seen = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen["path"] = self.path
+            seen["beta"] = self.headers.get("anthropic-beta")
+            seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = json.dumps({
+                "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+                "stop_reason": "end_turn", "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+                "content": [{"type": "text", "text": json.dumps({"advice": "みんなでピースしてみて"})}],
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        client = anthropic.Anthropic(api_key="test", base_url=f"http://127.0.0.1:{srv.server_port}", max_retries=0)
+        assert Director("", client=client).pose(FRAME, 2) == "みんなでピースしてみて"
+    finally:
+        srv.shutdown()
+    assert seen["path"].startswith("/v1/messages")
+    assert "server-side-fallback-2026-07-01" in seen["beta"]
+    body = seen["body"]
+    assert body["fallbacks"] == "default" and body["output_config"]["effort"] == "low"
+    assert "thinking" not in body and "temperature" not in body

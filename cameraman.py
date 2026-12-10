@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import lines as L
+from director import Review, review_offline
 import photo
 from calibration import Calibration, fov_from_shift, sign_from_shift
 from status import Monitor
@@ -102,6 +103,7 @@ class BlinkBaseline:
 
 
 MIN_TURN_SECONDS = 0.3
+POSE_SECONDS = 2.5  # ポーズを頼んでから、みんながポーズを作るまで待つ時間
 COUNT_SECONDS = 0.8  # カウントダウンの 1 つぶんの最短の間隔
 STALE_FRAMES = 3  # 動いた直後に読み捨てる枚数（V4L2 の既定のバッファは 4 枚）
 FOLLOW_DEADBAND = 0.12  # 待っている間、これ以上まん中からずれたら人のほうを向く（画面幅の割合）
@@ -136,11 +138,12 @@ class Shot:
     path: Path
     group: Group
     score: float
+    frame: object = None
 
 
 class Cameraman:
     def __init__(self, robot, feed, finder, photo_dir: Path, args, cal: Calibration | None = None,
-                 clock=time.monotonic, monitor: Monitor | None = None, trail=None):
+                 clock=time.monotonic, monitor: Monitor | None = None, trail=None, director=None):
         self.robot = robot
         self.feed = feed
         self.finder = finder
@@ -164,6 +167,8 @@ class Cameraman:
         self._last_group = Group([])
         self._speech = None  # 最後に頼んだセリフ
         self._speech_failed = False
+        self._reviewed: set[str] = set()  # この組にもう言った講評
+        self.director = director
         self._last_seen = None  # (frame, group)
         self.trail = trail
 
@@ -628,12 +633,17 @@ class Cameraman:
 
     # ---- 3. 撮影 -----------------------------------------------------------
 
-    def shoot(self) -> Shot | None:
+    def shoot(self, pose: str | None = None) -> Shot | None:
+        """1 枚撮る。pose があれば、そのポーズを頼んでから撮る（笑顔は待たない。変顔でもよいように）。"""
         self.state("shooting")
+        if pose:
+            self.face("IDEA")
+            self.say(pose)
+            self.pause(POSE_SECONDS)
         best: tuple[float, Group, object] | None = None
         blinks = BlinkBaseline()
         for attempt in range(self.args.max_retakes + 1):
-            take = self._take(blinks, first=attempt == 0)
+            take = self._take(blinks, first=attempt == 0, smile=not pose)
             if take is None:
                 break
             if best is None or take[0] > best[0]:
@@ -668,13 +678,13 @@ class Cameraman:
         logger.info("保存: %s（%d 人, 笑顔 %.2f, 目つぶり %d, 点数 %.1f）",
                     path.name, len(group), group.mean_smile, group.closed_eyes, s)
         self.monitor.shot(path.name, len(group), group.mean_smile, group.closed_eyes)
-        return Shot(path, group, s)
+        return Shot(path, group, s, frame)
 
-    def _take(self, blinks: BlinkBaseline, *, first: bool) -> tuple[float, Group, object] | None:
+    def _take(self, blinks: BlinkBaseline, *, first: bool, smile: bool = True) -> tuple[float, Group, object] | None:
         """カウントダウン → 笑顔待ち → シャッター。採点がいちばん高いフレームを返す。"""
         self.face("HAPPY")
         if first:
-            self.say(L.READY)
+            self.say(L.READY if smile else L.POSE_GO)
             for word, expr in L.COUNTDOWN:
                 t = self.clock()
                 self.face(expr)
@@ -687,7 +697,7 @@ class Cameraman:
         # 全員が笑って目を開けるのを待つ。急かしても止まらずに見続ける。
         # 表情モデルが使えない機械では待たない（笑顔度がいつも 0 なので、待っても時間切れになるだけ）
         expressive = getattr(self.finder, "expressions_available", True)
-        deadline = self.clock() + (self.args.smile_timeout if expressive else 0.0)
+        deadline = self.clock() + (self.args.smile_timeout if expressive and smile else 0.0)
         nagged = False
         group = Group([])
         while self.clock() < deadline:
@@ -730,6 +740,64 @@ class Cameraman:
         self.say(L.done(n, shot.group.mean_smile >= 0.7))
         self.walk("clap", 3.0)
 
+    def review(self, shot: Shot) -> Review:
+        """撮った写真の講評を言う。AI があれば AI、なければ写真の数値から。次のポーズの提案も返す。"""
+        g = shot.group
+        review = None
+        if self.director is not None and self.director.enabled and shot.frame is not None:
+            self.face("THINKING")
+            review = self.director.review(shot.frame, len(g))
+        if review is None:
+            cx = statistics.mean(f.cx for f in g.faces) - 0.5 if g.faces else 0.5
+            bright = photo.brightness(shot.frame) if shot.frame is not None else 128.0
+            review = review_offline(len(g), g.mean_smile, g.closed_eyes, bright, cx, self._reviewed)
+        self._reviewed.add(review.good_point)
+        self.face("HAPPY")
+        self.say(review.good_point)
+        self.trace("review", review.good_point + (f" / 次: {review.next_pose}" if review.next_pose else ""))
+        return review
+
+    def suggest_pose(self) -> None:
+        """撮る前に、AI に「撮りたいイメージ」に近づくポーズを 1 つ考えてもらって頼む（AI があるときだけ）。"""
+        if self.director is None or not self.director.enabled:
+            return
+        frame = self.snap()
+        if frame is None:
+            return
+        self.face("THINKING")
+        self.chat(L.THINK_POSE)
+        advice = self.director.pose(frame, self.expected)
+        if advice:
+            self.face("IDEA")
+            self.say(advice)
+            self.trace("pose", advice)
+            self.pause(POSE_SECONDS)
+
+    def photo_session(self) -> list[Shot]:
+        """1 組ぶんの撮影: 1 枚目 → 講評 → ポーズを変えて shots 枚まで。"""
+        self._reviewed: set[str] = set()
+        self.suggest_pose()
+        shot = self.shoot()
+        if not shot:
+            return []
+        shots = [shot]
+        self.celebrate(shot)
+        review = self.review(shot)
+        for k in range(1, max(1, getattr(self.args, "shots", 1))):
+            pose = review.next_pose or L.POSES[(k - 1) % len(L.POSES)]
+            if len(self.look()[0]) < self.args.min_people:
+                break  # もう行ってしまった
+            extra = self.shoot(pose=pose)
+            if not extra:
+                break
+            shots.append(extra)
+            self.face("LOVE")
+            self.walk("nod", 1.6)
+            review = self.review(extra)
+        if len(shots) > 1:
+            self.say(L.shots_done(len(shots)))
+        return shots
+
     def go_home(self) -> None:
         """もとの場所・向きへ。下がったのは回った後なので、先に（回ったままの向きで）前へ戻り、
         それから向きを戻す。逆の順だと、回った角度のぶん横にずれていく。"""
@@ -760,9 +828,8 @@ class Cameraman:
         trigger = self.wait_for_people()
         self.legs_ok = True  # 新しい回。前の回で引っかかっていても、もう一度だけ試す
         self.neck_ok = True
-        shot = self.shoot() if self.compose(trigger) else None
-        if shot:
-            self.celebrate(shot)
+        if self.compose(trigger):
+            self.photo_session()
         # 撮った組のほうを向いたまま、いなくなるのを待つ。先に正面へ戻ると、横にいた組が
         # 見えなくなって「もういない」と思い、同じ組を見つけ直して撮り続けてしまう
         self.return_position()

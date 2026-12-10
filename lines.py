@@ -70,3 +70,23 @@ def calib_odd(problems: str) -> str:
 
 def calib_done(hfov: float, vfov: float) -> str:
     return f"測れたよ！ 画角は横{hfov:.0f}度、縦{vfov:.0f}度だったよ！"
+
+
+# ---- ポーズ撮り・講評 ----
+THINK_POSE = "どんなポーズがいいかなー？"
+POSES = [  # 2 枚目からのお題（AI が無いとき）。危ない動きは頼まない
+    "つぎは、みんなでピースしてー！",
+    "つぎは、両手で大きなハートを作ってー！",
+    "つぎは、びっくりしたお顔してみてー！",
+]
+POSE_GO = "そのポーズで、いくよー！"
+REVIEW_SMILE_BIG = "みんなの笑顔が、きらきらしてたよ！"
+REVIEW_EYES_ALL = "みんなのおめめ、ぱっちり開いてたよ！"
+REVIEW_CENTERED = "まん中にぴったり入って、いい感じ！"
+REVIEW_BRIGHT = "明るくて、楽しそうな写真になったよ！"
+REVIEW_ANY = ["すてきな一枚になったよ！", "これもいい感じ！ なかよしだね！", "ポーズ、ばっちりきまってたよ！",
+              "わあ、楽しそうな写真！"]
+
+
+def shots_done(n: int) -> str:
+    return f"{n}枚、撮れたよ！ スマホで見比べてみてね！"

@@ -15,12 +15,19 @@ command = [
     "--barker-interval", "{barker_interval}",
     "--resolution", "{resolution}",
     "--keep-hours", "{keep_hours}",
+    "--shots", "{shots}",
+    "--style", "{style}",
     "{stamp}",
     "{hide_live}",
     "{debug}",
 ]
 url = "http://{host}:{port}/"
 devices = ["motor_display", "camera", "audio"]
+
+[env.ANTHROPIC_API_KEY]
+required = false
+description = "入れると、Claude が映像を見てイメージに合うポーズを提案し、撮った写真を講評します。無くても全部動きます"
+help_url = "https://platform.claude.com/settings/keys"
 
 [params.mode]
 type = "enum"
@@ -95,6 +102,19 @@ default = 0
 min = 0
 max = 720
 description = "これより古い写真を自動で消す（時間）。0 で消さない。写真は同じ LAN の誰でも見られるので、イベントでは 12 など"
+
+[params.shots]
+type = "int"
+default = 2
+min = 1
+max = 4
+description = "1 組で撮る枚数。2 枚目からはポーズを変えて撮る（ピース・ハートなど。AI があれば AI が考える）"
+
+[params.style]
+type = "string"
+default = "みんなが楽しそうな、自然な記念写真"
+max_length = 100
+description = "撮りたい写真のイメージ（ANTHROPIC_API_KEY があるときに使う）。例: 卒業式っぽく / 雑誌の表紙みたいに"
 
 [params.hide_live]
 type = "bool"
