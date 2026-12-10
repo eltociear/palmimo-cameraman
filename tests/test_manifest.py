@@ -87,3 +87,17 @@ def test_manifest_matches_the_spec_details():
             assert type(p["default"]) is float and p["min"] <= p["default"] <= p["max"]
         if p["type"] == "bool":
             assert f"{{{name}}}" in MANIFEST["command"], f"{name} は要素まるごとで使う"
+
+
+def test_speech_engine_is_importable_the_way_the_sdk_imports_it():
+    """SDK 0.1.5 は `from piper import PiperVoice` で音声合成を読み込む。
+
+    piper-plus 2.x ではモジュール名が piper_plus に変わり、onnxruntime も入らず、声が出なくなる。
+    """
+    import importlib
+    import importlib.metadata as md
+
+    importlib.import_module("onnxruntime")
+    assert hasattr(importlib.import_module("piper"), "PiperVoice")
+    assert hasattr(importlib.import_module("piper.download"), "find_voice")
+    assert md.version("piper-plus").startswith("1.")
