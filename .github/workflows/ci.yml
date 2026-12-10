@@ -24,3 +24,25 @@ jobs:
           uv venv --python 3.13
           uv export --frozen --no-dev --no-emit-project --no-hashes -q -o /tmp/reqs.txt
           uv pip install --dry-run --no-build --python-platform aarch64-unknown-linux-gnu --python-version 3.13 -r /tmp/reqs.txt
+
+  # Portal の公式の検証ツールで確かめる。実機に入っている SDK のリリース版と、devkit の最新の両方で
+  manifest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ref: [v0.1.5, main]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          mkdir -p /tmp/devkit/tools
+          for f in __init__.py manifest.py manifest_translations.py; do
+            curl -fsSL "https://raw.githubusercontent.com/Jizai-inc/palmimo-devkit/${{ matrix.ref }}/tools/$f" -o /tmp/devkit/tools/$f
+          done
+          cd /tmp/devkit && python -c "
+          from pathlib import Path
+          from tools.manifest import load_manifest
+          m = load_manifest(Path('$GITHUB_WORKSPACE/palmimo.toml'))
+          print('OK', m.name, len(m.params), 'params')"

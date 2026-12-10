@@ -46,3 +46,13 @@ def test_every_choice_and_flag_parses():
         if p["type"] in ("int", "float"):
             main.parse_args(portal_argv({name: p["min"]}))
             main.parse_args(portal_argv({name: p["max"]}))
+
+
+def test_only_top_level_keys_the_released_portal_knows():
+    """実機の Portal（palmimo-devkit v0.1.5）が知っている項目だけを使う。
+
+    thumbnail と tags は v0.1.5 より後に追加された項目で、v0.1.5 の検証では
+    「知らない項目」として起動を拒まれる。
+    """
+    released = {"schema", "name", "description", "command", "url", "devices", "env", "params"}
+    assert set(MANIFEST) <= released, set(MANIFEST) - released

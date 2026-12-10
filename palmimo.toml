@@ -2,8 +2,6 @@
 schema = 1
 name = "cameraman"
 description = "人が集まると構図を整え、全員が笑って目を開けた瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
-thumbnail = "📸"
-tags = ["camera", "photo"]
 command = [
     "python", "main.py",
     "--mode", "{mode}",
