@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from calibration import Calibration
+from cameraman import STALE_FRAMES
 from tests.sim import Person, World
 from tests.test_cameraman import make
 
@@ -87,7 +88,7 @@ def test_discards_one_frame_after_moving(tmp_path):
     m.point(10.0, 0.0)
     m.look()
     m.look()
-    assert w.fresh_calls[-2:] == [1, 0]  # 動いた直後だけ 1 枚読み捨てる
+    assert w.fresh_calls[-2:] == [STALE_FRAMES, 0]  # 動いた直後だけ、溜まっている古いフレームを読み捨てる
 
 
 def test_levels_to_people_above_before_surveying(tmp_path):

@@ -349,6 +349,15 @@ def test_gesture_trip_does_not_disable_legs(tmp_path):
     assert m.legs_ok
 
 
+def test_leg_trip_during_a_gesture_stops_walking(tmp_path):
+    """手を振っている最中でも、体を支える脚が過負荷になったら、その後は歩かない。"""
+    w = World([Person(0)], trip_on="wave", leg_trip_in_gesture=True)
+    m = make(w, tmp_path)
+    m.walk("wave", 2.5)
+    assert not m.legs_ok
+    assert not m.walk("backward") and "backward" not in w.moves
+
+
 def test_trip_from_before_a_walk_is_not_blamed_on_the_legs(tmp_path):
     w = World([Person(0)])
     m = make(w, tmp_path)

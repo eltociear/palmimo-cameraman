@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -52,6 +53,7 @@ class World:
     trip_on: str | None = None  # この動きをすると脚の保護が働く
     neck_locked: bool = False  # 首が熱で休憩中
     camera_dead: bool = False
+    leg_trip_in_gesture: bool = False  # 手を振っている最中に、体を支える脚が過負荷になる
 
     t: float = 0.0
     yaw: float = 0.0
@@ -108,7 +110,8 @@ class World:
     def run(self, seconds=None, steps=None):
         s = seconds or 0.0
         if self.motion is not None and self.motion == self.trip_on:
-            self.pending_trips.append(f"overload during {self.motion}")
+            channel = "arm" if self.motion in ("wave", "clap") and not self.leg_trip_in_gesture else "leg"
+            self.pending_trips.append(SimpleNamespace(motion=self.motion, channel=channel))
             self._integrate(s / 2)  # 半分で止まる
             self.motion = None
             self.t += s

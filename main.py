@@ -89,6 +89,17 @@ def connect_hint(error: BaseException) -> str | None:
     for kind, hint in hints:
         if kind and isinstance(error, kind):
             return hint
+    # SDK が RuntimeError の文面で知らせるもの
+    text = str(error)
+    by_text = [
+        ("Cannot open camera", "カメラを開けません。カメラのケーブルと、ほかのアプリがカメラを使っていないかを確かめてください"),
+        ("piper", "声の準備ができません。最初の起動は声のモデル（約 38 MB）をダウンロードするので、ネットにつながっているか確かめてください"),
+        ("audio player", "音を出すプログラム（aplay）が見つかりません。Palmimo で sudo apt install -y alsa-utils"),
+        ("audio playback", "スピーカーで音を出せません。ReSpeaker の USB ケーブルを確かめてください"),
+    ]
+    for needle, hint in by_text:
+        if needle.lower() in text.lower():
+            return hint
     return None
 
 
@@ -157,6 +168,8 @@ def main(argv: list[str] | None = None) -> None:
     stop = shutdown.StopRequest()
     with shutdown.interrupt_on_signals(stop):  # Portal の「停止」(SIGTERM) でも finally まで届く
         try:
+            logger.info("起動中: サーボ・顔・スピーカー・カメラにつなぎます。最初の 1 回は声のモデル（約 38 MB）を"
+                        "ダウンロードするので少しかかります。このあと立ち上がるので、Palmimo から手を離してください")
             try:
                 robot.connect()
             except Exception as e:

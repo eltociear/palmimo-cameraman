@@ -108,3 +108,5 @@ def test_connect_hints_cover_the_usual_suspects():
     assert "AC アダプタ" in main.connect_hint(sdk.PortDetectionError("no port"))
     assert "ほかのアプリ" in main.connect_hint(sdk.ResourceBusyError.__new__(sdk.ResourceBusyError))
     assert main.connect_hint(ValueError("x")) is None
+    assert "カメラ" in main.connect_hint(RuntimeError("Cannot open camera 0"))
+    assert "ダウンロード" in main.connect_hint(RuntimeError("piper is not available: ConnectionError: timed out"))

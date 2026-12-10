@@ -102,12 +102,20 @@ class BlinkBaseline:
 
 
 MIN_TURN_SECONDS = 0.3
+STALE_FRAMES = 3  # 動いた直後に読み捨てる枚数（V4L2 の既定のバッファは 4 枚）
 FOLLOW_DEADBAND = 0.12  # 待っている間、これ以上まん中からずれたら人のほうを向く（画面幅の割合）
 SCAN_SECONDS = 6.0  # 誰も見えないまま、これだけ経ったら首を振って探す
 BODY_LIMIT_DEG = 100.0  # 待っている間に体ごと向いてよい角度（正面から）
 NECK_DEG_PER_S = 70.0  # SDK の首の追従（15 tick/フレーム × 60 fps ≒ 79°/秒）より少し遅めに見積もる
 NECK_SETTLE_S = 0.25  # 止まってから揺れが収まるまで
 LOCOMOTION = ("backward", "forward", "rotate_left", "rotate_right")
+
+
+def leg_trip(trip) -> bool:
+    """SDK の保護の記録が、脚（体を支える側）の問題か。OverloadTrip.channel は "arm" / "leg"、
+    RailTrip（電源の電圧低下）は脚の問題として扱う。中身が分からないものも、安全側で脚とみなす。"""
+    channel = getattr(trip, "channel", None)
+    return channel != "arm"
 
 
 @dataclass
@@ -195,10 +203,13 @@ class Cameraman:
         self.robot.run(seconds=0.6)  # 待機姿勢に戻りきるまで
         self._moved()
         trips = self._drain_trips()
-        if trips and not legs:
-            logger.warning("保護が働いた（%s 中）。歩く動きではないので、そのまま続けます: %s", motion, trips)
+        # 腕（手を振る・拍手の腕）の保護なら歩くのは続けてよい。体を支える脚の過負荷と
+        # 電源の電圧低下は、手を振っている最中に起きても脚の問題なので、以後は歩かない
+        leg_trips = [t for t in trips if leg_trip(t)]
+        if trips and not leg_trips:
+            logger.warning("腕の保護が働いた（%s 中）。歩くのはそのまま続けます: %s", motion, trips)
             return False
-        if trips:
+        if leg_trips:
             logger.warning("脚の保護が働いた（%s 中）: %s", motion, trips)
             self.legs_ok = False
             self.face("SURPRISED")
@@ -262,7 +273,9 @@ class Cameraman:
 
     def snap(self):
         """首や体を動かし終えた後に届いたフレーム。動いた直後なら 1 枚読み捨てる（ブレ防止）。"""
-        skip = 1 if self._moved_at > self._looked_at else 0
+        # カメラ（V4L2）には数枚ぶん古いフレームが溜まっていることがあり、届いた時刻は露光より遅れる。
+        # 動いた直後は溜まっている分を読み捨てて、動き終わってから写したものだけで判断する
+        skip = STALE_FRAMES if self._moved_at > self._looked_at else 0
         frame = self.feed.fresh(after=self._moved_at, skip=skip)
         self._looked_at = self.clock()
         if frame is None:
