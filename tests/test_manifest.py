@@ -145,3 +145,17 @@ def test_bundled_nltk_data_satisfies_the_sdk_without_downloading(tmp_path):
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stderr[-2000:]
     assert "Downloading" not in r.stdout + r.stderr  # g2p_en も読み込み時にダウンロードしない
+
+
+def test_translations_cover_declared_fields_only():
+    """palmimo.toml.i18n.json: 英語は説明・環境変数・パラメーターを全部、キーは宣言したものだけ（仕様: 1 つ 200 文字まで）。"""
+    import json
+
+    i18n = json.loads((Path(__file__).resolve().parent.parent / "palmimo.toml.i18n.json").read_text())
+    assert i18n["schema"] == 1
+    declared = ({"description"} | {f"env.{k}" for k in MANIFEST.get("env", {})}
+                | {f"params.{k}" for k in MANIFEST["params"]} | {f"tags.{t.lower()}" for t in MANIFEST.get("tags", [])})
+    for locale, texts in i18n["translations"].items():
+        assert set(texts) <= declared, (locale, set(texts) - declared)
+        assert all(0 < len(v.strip()) and len(v) <= 200 for v in texts.values())
+    assert declared - {k for k in declared if k.startswith("tags.")} == set(i18n["translations"]["en"])

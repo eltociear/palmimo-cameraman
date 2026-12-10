@@ -2,7 +2,7 @@
 schema = 1
 name = "cameraman"
 thumbnail = "📸"  # Palmimo Apps（apps.palmimo.dev）と Portal のアイコン
-tags = ["vision", "camera", "photo", "claude"]  # Palmimo Apps のカテゴリー
+tags = ["vision", "camera", "photo", "openai"]  # Palmimo Apps のカテゴリー
 description = "人が集まると構図を整え、全員が笑って目を開けた瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
 command = [
     "python", "main.py",
@@ -19,6 +19,7 @@ command = [
     "--keep-hours", "{keep_hours}",
     "--shots", "{shots}",
     "--style", "{style}",
+    "--model", "{model}",
     "{stamp}",
     "{hide_live}",
     "{debug}",
@@ -26,10 +27,10 @@ command = [
 url = "http://{host}:{port}/"
 devices = ["motor_display", "camera", "audio"]
 
-[env.ANTHROPIC_API_KEY]
+[env.OPENAI_API_KEY]
 required = false
-description = "入れると、Claude が映像を見てイメージに合うポーズを提案し、撮った写真を講評します。無くても全部動きます"
-help_url = "https://platform.claude.com/settings/keys"
+description = "入れると、OpenAI のモデルが映像を見てイメージに合うポーズを提案し、撮った写真を講評します。無くても全部動きます"
+help_url = "https://platform.openai.com/api-keys"
 
 [params.mode]
 type = "enum"
@@ -116,7 +117,13 @@ description = "1 組で撮る枚数。2 枚目からはポーズを変えて撮�
 type = "string"
 default = "みんなが楽しそうな、自然な記念写真"
 max_length = 100
-description = "撮りたい写真のイメージ（ANTHROPIC_API_KEY があるときに使う）。例: 卒業式っぽく / 雑誌の表紙みたいに"
+description = "撮りたい写真のイメージ（OPENAI_API_KEY があるときに使う）。例: 卒業式っぽく / 雑誌の表紙みたいに"
+
+[params.model]
+type = "string"
+default = "gpt-5.4-mini"
+pattern = "^[a-z0-9][a-z0-9.-]{0,63}$"
+description = "AI の演出に使う OpenAI のモデル（画像が読めるもの）。返事が遅いと AI なしで撮るので、速い mini 系がおすすめ"
 
 [params.hide_live]
 type = "bool"

@@ -37,7 +37,7 @@ Palmimo が集合写真のカメラマンになる [Palmimo Portal](https://gith
 
 ### AI の演出（入れなくても全部動きます）
 
-Portal の環境変数に `ANTHROPIC_API_KEY` を入れると、Claude（`claude-opus-5-5`）がカメラの映像を見て演出します。
+Portal の環境変数に `OPENAI_API_KEY` を入れると、OpenAI のモデル（既定は `gpt-5.4-mini`。パラメーター `model` で変えられます）がカメラの映像を見て演出します。
 
 - 撮る前: `style`（撮りたい写真のイメージ。例「卒業式っぽく」）に近づくポーズを 1 つ提案する。笑顔で撮るポーズかどうかも AI が決めます（「クールにきめて」なら笑顔を待たない）
 - 撮った後: 良かったところと、次の 1 枚で試すポーズを言う（次のポーズ撮りのお題になる）
@@ -108,7 +108,8 @@ Portal のログにも QR コードが出るので、最初の 1 人はそれを
 | `keep_hours` | 0 | これより古い写真を自動で消す（時間）。0 で消さない。イベントでは 12 など |
 | `hide_live` | オフ | オンにすると「Palmimo の目」（いまのカメラ映像）を配らず、写真だけを見せる。映りたくない人がいる会場向け |
 | `shots` | 2 | 1 組で撮る枚数。2 枚目からはポーズを変えて撮る |
-| `style` | みんなが楽しそうな、自然な記念写真 | 撮りたい写真のイメージ（`ANTHROPIC_API_KEY` があるときに使う） |
+| `style` | みんなが楽しそうな、自然な記念写真 | 撮りたい写真のイメージ（`OPENAI_API_KEY` があるときに使う） |
+| `model` | gpt-5.4-mini | AI の演出に使う OpenAI のモデル（画像が読めるもの）。10 秒で返ってこないと AI なしで撮るので、速い mini 系がおすすめ |
 | `debug` | オフ | 判断の記録を残し、ギャラリーの `/debug` で見られるようにする（点検・キャリブレーション中はいつもオン） |
 
 ## ファイル
@@ -116,6 +117,7 @@ Portal のログにも QR コードが出るので、最初の 1 人はそれを
 | ファイル | 役割 |
 |---|---|
 | `palmimo.toml` | Portal 用のマニフェスト |
+| `palmimo.toml.i18n.json` | マニフェストの英語の説明と、タグの日本語名（Portal の表示言語で切り替わる） |
 | `main.py` | 起動、モードの切り替え、片付け |
 | `cameraman.py` | ふるまい（呼び込み、見渡し、構図合わせ、撮影、キャリブレーション） |
 | `lines.py` | **パルミモのセリフ集**。口調を変えたいときはここだけ直せば OK |
@@ -153,7 +155,7 @@ CI では、テストに加えて、Palmimo（Raspberry Pi 5, aarch64, Python 3.
 
 ## 注意
 
-- マニフェストにアイコン（`thumbnail = "📸"`）とカテゴリー（`tags`）を入れています。古い Portal で「unknown top-level key(s): ['tags', 'thumbnail']」と出て入れられないときは、Portal を更新してください（[仕様](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/ja/reference/app-manifest.md)）
+- マニフェストにアイコン（`thumbnail = "📸"`）とカテゴリー（`tags`）を入れています（Portal を英語で使う人向けの説明は `palmimo.toml.i18n.json`）。古い Portal で「unknown top-level key(s): ['tags', 'thumbnail']」と出て入れられないときは、Portal を更新してください（[仕様](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/ja/reference/app-manifest.md)）
 - 写真は同じ LAN の誰でも見られます（認証なし）。`keep_hours` で自動削除するか、イベントが終わったら `~/.local/share/<アプリID>/photos/` を消してください
 - 動かす前に Palmimo DevKit の[安全上の注意](https://github.com/Jizai-inc/palmimo-devkit#-safety)を読んでください。特に、後ろに下がるので机の端に注意してください
 

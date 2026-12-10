@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "translations": {
+    "en": {
+      "description": "Frames the group as people gather and takes the group photo the moment everyone smiles with eyes open. Phones on the same Wi-Fi can view the photos.",
+      "env.OPENAI_API_KEY": "With this key, an OpenAI model looks at the camera to suggest poses that fit your style and reviews each photo. Everything works without it.",
+      "params.mode": "run = shoot. calibrate = once at first, with one person in front, measures the camera's field of view and which way the head and body turn. check = inspect the robot (voice, face, camera, head, legs).",
+      "params.port": "Port for the photo gallery. Use a number other than 80/8080 (Portal), 8765 (MCP server) and 8000 (teleop).",
+      "params.min_people": "Start shooting when at least this many people stay in view for 1.5 seconds.",
+      "params.max_back_steps": "Most steps backwards to fit everyone in (about 1 second each). Set it so Palmimo can't walk off the table.",
+      "params.smile_threshold": "Fire the shutter when everyone's smile score is above this (0-1).",
+      "params.smile_timeout": "Longest wait for smiles after the countdown (seconds).",
+      "params.max_retakes": "Most retakes when someone blinked or was left out.",
+      "params.barker_interval": "Seconds between call-outs (\"Group photo, anyone?\") when nobody is around. 0 turns them off.",
+      "params.resolution": "Photo resolution (full = 2592x1944, half = 1296x972). Use half if it feels sluggish.",
+      "params.stamp": "Print the date at the bottom right of each photo.",
+      "params.keep_hours": "Delete photos older than this automatically (hours). 0 never deletes. Anyone on the LAN can see the photos, so use something like 12 at events.",
+      "params.shots": "Photos per party. From the second one it asks for a pose (peace sign, heart, and so on; the AI picks one when available).",
+      "params.style": "The kind of photo you want (used with OPENAI_API_KEY), written in Japanese. e.g. 卒業式っぽく (like a graduation photo).",
+      "params.model": "OpenAI model for the AI director (must read images). Slow answers are skipped, so a fast mini model is recommended.",
+      "params.hide_live": "When on, the gallery doesn't serve \"Palmimo's eye view\" (the live camera image), only the photos. For venues where some people don't want to be filmed.",
+      "params.debug": "Keep a decision log (what it saw and how it decided), viewable at the gallery's /debug. For tuning on the robot."
+    },
+    "ja": {
+      "tags.vision": "画像認識",
+      "tags.camera": "カメラ",
+      "tags.photo": "写真",
+      "tags.openai": "OpenAI"
+    }
+  }
+}

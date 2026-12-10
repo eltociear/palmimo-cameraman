@@ -1,6 +1,6 @@
 """AI の演出（あってもなくても動く）。
 
-ANTHROPIC_API_KEY があるときだけ、Claude がカメラの映像を見て
+OPENAI_API_KEY があるときだけ、OpenAI のモデルがカメラの映像を見て
 - 撮る前: 「撮りたいイメージ」（--style）に近づくポーズを 1 つ提案する
 - 撮った後: 良かったところと、次に試すポーズを言う
 キーが無い・ネットが無い・遅い（数秒で返ってこない）ときは、通信なしの講評（review_offline）を使う。
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ import lines as L
 
 logger = logging.getLogger("director")
 
-MODEL = "claude-opus-5-5"
+MODEL = "gpt-5.4-mini"  # 画像が読めて速いもの。--model で変えられる
 TIMEOUT_S = 10.0  # これ以上かかったら AI の答えは使わない（人を待たせない）
 MAX_IMAGE_W = 768  # 送る画像の幅（顔と構図が分かれば十分。通信量と待ち時間を減らす）
 
@@ -107,18 +108,24 @@ def to_jpeg(frame, max_width: int = MAX_IMAGE_W) -> bytes:
     return buf.tobytes()
 
 
-class Director:
-    """Claude に演出を頼む。キーが無ければ enabled=False（何も送らない）。"""
+def _reasons(model: str) -> bool:
+    """考える（reasoning）モデルか。そうでないモデルに reasoning_effort を送ると断られる。"""
+    return bool(re.match(r"(gpt-5|o[1-9])", model)) and "chat" not in model
 
-    def __init__(self, style: str = "", *, client=None, timeout: float = TIMEOUT_S) -> None:
+
+class Director:
+    """OpenAI に演出を頼む。キーが無ければ enabled=False（何も送らない）。"""
+
+    def __init__(self, style: str = "", *, model: str = MODEL, client=None, timeout: float = TIMEOUT_S) -> None:
         self.style = style.strip()
+        self.model = model.strip() or MODEL
         self.timeout = timeout
         self.client = client
-        if self.client is None and os.environ.get("ANTHROPIC_API_KEY"):
+        if self.client is None and os.environ.get("OPENAI_API_KEY"):
             try:
-                import anthropic
+                import openai
 
-                self.client = anthropic.Anthropic(timeout=timeout, max_retries=0)
+                self.client = openai.OpenAI(timeout=timeout, max_retries=0)
             except Exception as e:  # SDK が入っていない等。AI なしで続ける
                 logger.warning("AI の演出を使えません（%s）。AI なしで撮ります", e)
         self.failures = 0
@@ -127,7 +134,7 @@ class Director:
     def enabled(self) -> bool:
         return self.client is not None and self.failures < 3
 
-    def _start(self, prompt: str, frame, schema: dict, parse) -> "Job | None":
+    def _start(self, prompt: str, frame, schema_name: str, schema: dict, parse) -> "Job | None":
         """画像 1 枚と質問を送り始める（待たない）。答えは Job.wait / Job.take で受け取る。"""
         if not self.enabled:
             return None
@@ -136,25 +143,29 @@ class Director:
         data = base64.standard_b64encode(to_jpeg(frame)).decode("ascii")
         job = Job(self, parse)
 
+        extra = {"reasoning_effort": "low"} if _reasons(self.model) else {}
+
         def call() -> None:
             try:
-                response = self.client.beta.messages.create(
-                    model=MODEL,
-                    max_tokens=2000,
-                    system=SYSTEM,
-                    betas=["server-side-fallback-2026-07-01"],
-                    fallbacks="default",
-                    output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
-                    messages=[{"role": "user", "content": [
-                        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
-                        {"type": "text", "text": prompt},
-                    ]}],
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    max_completion_tokens=2000,
+                    response_format={"type": "json_schema",
+                                     "json_schema": {"name": schema_name, "strict": True, "schema": schema}},
+                    messages=[
+                        {"role": "system", "content": SYSTEM},
+                        {"role": "user", "content": [
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+                            {"type": "text", "text": prompt},
+                        ]},
+                    ],
+                    **extra,
                 )
-                if response.stop_reason == "refusal":
+                message = response.choices[0].message
+                if message.refusal:
                     job.error = "refusal"
                 else:
-                    text = next((b.text for b in response.content if b.type == "text"), "")
-                    job.answer = json.loads(text)
+                    job.answer = json.loads(message.content or "")
             except Exception as e:  # ネットワーク・キー・レート制限など。どれでも AI なしで続ける
                 job.error = repr(e)
             finally:
@@ -170,7 +181,7 @@ class Director:
         self.failures += 1
         logger.warning("AI の演出を使わずに続けます（%s）", reason)
         if self.failures >= 3:
-            logger.error("AI の演出が 3 回続けて失敗したので、ここからは AI なしで撮ります。ANTHROPIC_API_KEY とネットを確かめてね")
+            logger.error("AI の演出が 3 回続けて失敗したので、ここからは AI なしで撮ります。OPENAI_API_KEY とネットを確かめてね")
 
     @staticmethod
     def _prompt(people: int, ask: str, style: str) -> str:
@@ -179,7 +190,7 @@ class Director:
     def start_pose(self, frame, people: int) -> "Job | None":
         """撮る直前に頼むポーズ（1 文）を考え始める。"""
         return self._start(self._prompt(people, "このイメージに近づけるために、撮る直前にみんなへ頼むポーズを 1 つ決めてください。",
-                                        self.style), frame, POSE_SCHEMA, _parse_pose)
+                                        self.style), frame, "pose", POSE_SCHEMA, _parse_pose)
 
     def start_review(self, frame, people: int) -> "Job | None":
         """撮った写真の講評を考え始める。"""
@@ -188,7 +199,7 @@ class Director:
             return Review(good, _short(got.get("next_pose"))) if good else None
 
         return self._start(self._prompt(people, "いま撮った写真です。良かったところと、次の 1 枚で試すポーズを教えてください。",
-                                        self.style), frame, REVIEW_SCHEMA, parse)
+                                        self.style), frame, "review", REVIEW_SCHEMA, parse)
 
     def pose(self, frame, people: int) -> str | None:
         job = self.start_pose(frame, people)

@@ -25,7 +25,7 @@ def step(name: str) -> None:
 print("platform:", platform.machine(), platform.system(), sys.version.split()[0])
 
 step("依存の版")
-for dist in ("palmimo-sdk", "piper-plus", "onnxruntime", "mediapipe", "opencv-python", "opencv-contrib-python", "numpy", "anthropic"):
+for dist in ("palmimo-sdk", "piper-plus", "onnxruntime", "mediapipe", "opencv-python", "opencv-contrib-python", "numpy", "openai"):
     try:
         print(f"  {dist} {md.version(dist)}")
     except md.PackageNotFoundError:

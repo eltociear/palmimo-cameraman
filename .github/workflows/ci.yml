@@ -45,10 +45,10 @@ jobs:
           from pathlib import Path
           from tools.manifest import load_manifest
           import re, tempfile
-          src = Path('$GITHUB_WORKSPACE/palmimo.toml').read_text()
+          p = Path('$GITHUB_WORKSPACE/palmimo.toml')  # main では隣の palmimo.toml.i18n.json も確かめる
           if '${{ matrix.ref }}' == 'v0.1.5':  # thumbnail と tags は v0.1.5 の後に足された項目。それ以外を v0.1.5 で確かめる
-              src = re.sub(r'(?m)^(thumbnail|tags) = .*\\n', '', src)
-          p = Path(tempfile.mkdtemp()) / 'palmimo.toml'; p.write_text(src)
+              src = re.sub(r'(?m)^(thumbnail|tags) = .*\\n', '', p.read_text())
+              p = Path(tempfile.mkdtemp()) / 'palmimo.toml'; p.write_text(src)
           m = load_manifest(p)
           print('OK', m.name, len(m.params), 'params')"
 

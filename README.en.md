@@ -39,7 +39,7 @@ It takes `shots` photos per party (2 by default). The first photo waits for ever
 
 ### AI director (everything works without it)
 
-Put `ANTHROPIC_API_KEY` in the Portal environment variables and Claude (`claude-opus-5-5`) looks at the camera image and directs the shoot.
+Put `OPENAI_API_KEY` in the Portal environment variables and an OpenAI model (`gpt-5.4-mini` by default; change it with the `model` parameter) looks at the camera image and directs the shoot.
 
 - Before shooting: it suggests one pose that fits `style` (the kind of photo you want, for example "like a graduation photo"). The AI also decides whether the pose is one to shoot with a smile (for "look cool", it doesn't wait for smiles)
 - After shooting: it says what went well and a pose to try for the next photo (which becomes the next pose prompt)
@@ -110,7 +110,8 @@ The result is saved to `~/.local/share/<app ID>/calibration.json`.
 | `keep_hours` | 0 | Delete photos older than this automatically (hours). 0 never deletes. For events, something like 12 |
 | `hide_live` | off | When on, "Palmimo's eye view" (the live camera image) isn't served; only photos are shown. For venues where some people don't want to be filmed |
 | `shots` | 2 | Photos per party. From the second one, it shoots with a different pose |
-| `style` | みんなが楽しそうな、自然な記念写真 (a natural group photo where everyone looks happy) | The kind of photo you want (used when `ANTHROPIC_API_KEY` is set) |
+| `style` | みんなが楽しそうな、自然な記念写真 (a natural group photo where everyone looks happy) | The kind of photo you want (used when `OPENAI_API_KEY` is set) |
+| `model` | gpt-5.4-mini | OpenAI model for the AI director (must read images). Answers slower than 10 seconds are skipped, so a fast mini model is recommended |
 | `debug` | off | Keep a decision log, viewable at the gallery's `/debug` (always on during check and calibration) |
 
 ## Files
@@ -118,6 +119,7 @@ The result is saved to `~/.local/share/<app ID>/calibration.json`.
 | File | Role |
 |---|---|
 | `palmimo.toml` | Portal manifest |
+| `palmimo.toml.i18n.json` | English descriptions for the manifest and Japanese tag names (picked by Portal's UI language) |
 | `main.py` | Startup, mode switching, cleanup |
 | `cameraman.py` | Behavior (calling out, surveying, framing, shooting, calibration) |
 | `lines.py` | **Palmimo's lines**. Edit only this file to change how it talks |
@@ -156,7 +158,7 @@ Besides the tests, CI checks that the dependencies install on Palmimo (Raspberry
 
 ## Notes
 
-- The manifest declares an icon (`thumbnail = "📸"`) and categories (`tags`). If an older Portal refuses to install it with "unknown top-level key(s): ['tags', 'thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
+- The manifest declares an icon (`thumbnail = "📸"`) and categories (`tags`); English descriptions for Portal's English UI are in `palmimo.toml.i18n.json`. If an older Portal refuses to install it with "unknown top-level key(s): ['tags', 'thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
 - Anyone on the same LAN can see the photos (no login). Use `keep_hours` to delete them automatically, or delete `~/.local/share/<app ID>/photos/` after the event
 - Read the Palmimo DevKit [safety notes](https://github.com/Jizai-inc/palmimo-devkit#-safety) before running it. In particular, it walks backwards, so watch the edge of the table
 

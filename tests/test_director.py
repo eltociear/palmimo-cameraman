@@ -1,4 +1,4 @@
-"""ポーズ撮り・講評・AI の演出（Claude はにせものの client で代用。通信しない）。"""
+"""ポーズ撮り・講評・AI の演出（OpenAI はにせものの client で代用。通信しない）。"""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ from tests.sim import Person, World, args
 
 
 class FakeClient:
-    """client.beta.messages.create だけある、にせの Anthropic。answers を順に返す。"""
+    """client.chat.completions.create だけある、にせの OpenAI。answers を順に返す。"""
 
-    def __init__(self, *answers, delay: float = 0.0, stop_reason: str = "end_turn"):
+    def __init__(self, *answers, delay: float = 0.0, refusal: str | None = None):
         self.answers = list(answers)
         self.delay = delay
-        self.stop_reason = stop_reason
+        self.refusal = refusal
         self.requests: list[dict] = []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
     def create(self, **kw):
         self.requests.append(kw)
@@ -32,8 +32,8 @@ class FakeClient:
             time.sleep(self.delay)
         if isinstance(answer, Exception):
             raise answer
-        return SimpleNamespace(stop_reason=self.stop_reason,
-                               content=[SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))])
+        text = None if self.refusal else json.dumps(answer, ensure_ascii=False)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text, refusal=self.refusal))])
 
 
 def make(world: World, tmp_path, director=None, **over) -> Cameraman:
@@ -99,10 +99,11 @@ def test_ai_pose_and_review_are_spoken_and_drive_the_next_pose(tmp_path):
     assert said.index("みんなで指でハートを作ってみて") < said.index("ハートがそろってかわいい") < said.index(
         "つぎは手をつないでみて") < said.index("なかよしな感じが出てる")
     req = client.requests[0]
-    assert req["model"] == "claude-opus-5-5" and req["fallbacks"] == "default"
-    assert req["output_config"]["format"]["type"] == "json_schema"
-    assert "韓国風" in req["messages"][0]["content"][1]["text"]
-    assert req["messages"][0]["content"][0]["type"] == "image"
+    assert req["model"] == "gpt-5.4-mini" and req["reasoning_effort"] == "low"
+    assert req["response_format"]["json_schema"]["strict"] is True
+    assert req["messages"][0]["role"] == "system"
+    assert "韓国風" in req["messages"][1]["content"][1]["text"]
+    assert req["messages"][1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
 def test_slow_or_failing_ai_falls_back_and_is_switched_off(tmp_path):
@@ -115,12 +116,12 @@ def test_slow_or_failing_ai_falls_back_and_is_switched_off(tmp_path):
 
 
 def test_ai_refusal_or_long_answer_is_not_spoken():
-    assert Director("", client=FakeClient({"advice": "x"}, stop_reason="refusal")).pose(FRAME, 1) is None
+    assert Director("", client=FakeClient({"advice": "x"}, refusal="I can't help with that.")).pose(FRAME, 1) is None
     assert Director("", client=FakeClient({"advice": "あ" * 80})).pose(FRAME, 1) is None
 
 
 def test_no_key_means_no_ai(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert not Director("なんでも").enabled
 
 
@@ -134,24 +135,25 @@ def test_offline_review_picks_something_true():
 
 
 def test_real_sdk_builds_the_request_and_parses_the_answer():
-    """本物の anthropic SDK で、リクエストの組み立てと答えの読み取りが通る（ローカルのにせサーバー相手）。"""
+    """本物の openai SDK で、リクエストの組み立てと答えの読み取りが通る（ローカルのにせサーバー相手）。"""
     import http.server
     import threading
 
-    import anthropic
+    import openai
 
     seen = {}
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             seen["path"] = self.path
-            seen["beta"] = self.headers.get("anthropic-beta")
+            seen["auth"] = self.headers.get("Authorization")
             seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             body = json.dumps({
-                "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
-                "stop_reason": "end_turn", "stop_sequence": None,
-                "usage": {"input_tokens": 1, "output_tokens": 1},
-                "content": [{"type": "text", "text": json.dumps({"advice": "みんなでピースしてみて", "smile": True})}],
+                "id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": seen["body"]["model"],
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                    "role": "assistant", "refusal": None,
+                    "content": json.dumps({"advice": "みんなでピースしてみて", "smile": True})}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
             }).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -165,15 +167,25 @@ def test_real_sdk_builds_the_request_and_parses_the_answer():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        client = anthropic.Anthropic(api_key="test", base_url=f"http://127.0.0.1:{srv.server_port}", max_retries=0)
+        client = openai.OpenAI(api_key="test", base_url=f"http://127.0.0.1:{srv.server_port}/v1", max_retries=0)
         assert Director("", client=client).pose(FRAME, 2).advice == "みんなでピースしてみて"
+        # 考えないモデル（gpt-4.1 など）には reasoning_effort を送らない（送ると断られる）
+        assert Director("", model="gpt-4.1-mini", client=client).pose(FRAME, 2).smile is True
     finally:
         srv.shutdown()
-    assert seen["path"].startswith("/v1/messages")
-    assert "server-side-fallback-2026-07-01" in seen["beta"]
+    assert seen["path"] == "/v1/chat/completions" and seen["auth"] == "Bearer test"
     body = seen["body"]
-    assert body["fallbacks"] == "default" and body["output_config"]["effort"] == "low"
-    assert "thinking" not in body and "temperature" not in body
+    assert body["model"] == "gpt-4.1-mini" and "reasoning_effort" not in body
+    fmt = body["response_format"]
+    assert fmt["type"] == "json_schema" and fmt["json_schema"]["name"] == "pose" and fmt["json_schema"]["strict"]
+    assert body["messages"][1]["content"][0]["type"] == "image_url"
+
+
+def test_model_choice_reaches_the_request():
+    client = FakeClient({"advice": "ピースして", "smile": True})
+    Director("", model="gpt-5.5", client=client).pose(FRAME, 1)
+    assert client.requests[0]["model"] == "gpt-5.5" and client.requests[0]["reasoning_effort"] == "low"
+    assert Director("", model="  ").model == "gpt-5.4-mini"
 
 
 def test_robot_keeps_running_while_ai_thinks(tmp_path):
@@ -205,7 +217,7 @@ def test_ai_starts_thinking_early(tmp_path):
         asked_at.append(list(w.said))
         return orig(**kw)
 
-    client.beta.messages.create = create
+    client.chat.completions.create = create
     m = make(w, tmp_path, director=Director("", client=client), shots=1)
     assert m.compose()
     m.photo_session()

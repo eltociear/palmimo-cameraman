@@ -5,8 +5,8 @@ description = "集合写真を撮るカメラマン Palmimo"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "anthropic>=1",
     "mediapipe>=1.3.0",
+    "openai>=1.99",
     "palmimo-sdk[face,hardware,speech,vision]>=0.1.5",
     # SDK 0.1.5 の音声は `from piper import PiperVoice` で読み込む。piper-plus 2.x はモジュール名が
     # piper_plus に変わり、onnxruntime も既定では入らないので、声が出ない。devkit v0.1.5 と同じ版に固定する

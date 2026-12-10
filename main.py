@@ -79,7 +79,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--keep-hours", type=float, default=0.0, help="これより古い写真を消す（時間、0 で消さない）")
     p.add_argument("--resolution", choices=["full", "half"], default="full")
     p.add_argument("--shots", type=int, default=2, help="1 組で撮る枚数（2 枚目からはポーズを変えて撮る）")
-    p.add_argument("--style", default="", help="撮りたい写真のイメージ（ANTHROPIC_API_KEY があれば AI がポーズを考える）")
+    p.add_argument("--style", default="", help="撮りたい写真のイメージ（OPENAI_API_KEY があれば AI がポーズを考える）")
+    p.add_argument("--model", default="", help="AI の演出に使う OpenAI のモデル（空なら既定）")
     p.add_argument("--data-dir", type=Path, default=None, help="写真とキャリブレーションの保存先")
     p.add_argument("--no-live", dest="live", action="store_false",
                    help="ギャラリーで「Palmimo の目」（カメラの映像）を配らない")
@@ -194,9 +195,9 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             feed.start()
             self_check(feed, finder, monitor)
-            director = Director(args.style)
-            logger.info("AI の演出: %s", f"あり（{director.style or '指定なし'}）" if director.enabled
-                        else "なし（ANTHROPIC_API_KEY を入れると、AI がポーズを考えて講評します）")
+            director = Director(args.style, model=args.model)
+            logger.info("AI の演出: %s", f"あり（{director.model}、{director.style or '指定なし'}）" if director.enabled
+                        else "なし（OPENAI_API_KEY を入れると、AI がポーズを考えて講評します）")
             man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor, trail=trail, director=director)
             if args.mode == "check":
                 run_check(man)
