@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -70,7 +71,11 @@ def sort_key(path: Path) -> int:
 
 
 def free_mb(photo_dir: Path) -> float:
-    return shutil.disk_usage(photo_dir).free / 1e6
+    """空き容量（MB）。フォルダがまだ無い・途中で消された場合は、ある親フォルダで測る。"""
+    path = Path(photo_dir).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return shutil.disk_usage(path).free / 1e6
 
 
 def save(frame, photo_dir: Path) -> Path:
@@ -93,6 +98,29 @@ def thumb_path(photo: Path) -> Path:
     return photo.parent / "thumbs" / photo.name
 
 
+def note_path(photo: Path) -> Path:
+    return photo.parent / "notes" / (photo.stem + ".json")
+
+
+def write_note(photo: Path, **fields) -> None:
+    """写真に添える小さなメモ（どの組か・お題・ひとこと）。前のメモに足して、書き終わってから置き換える。"""
+    path = note_path(photo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    note = read_note(photo)
+    note.update({k: v for k, v in fields.items() if v is not None})
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_note(photo: Path) -> dict:
+    try:
+        note = json.loads(note_path(photo).read_text(encoding="utf-8"))
+        return note if isinstance(note, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def purge(photo_dir: Path, keep_hours: float) -> int:
     """keep_hours より古い写真（とサムネイル）を消す。0 なら何もしない。消した枚数を返す。"""
     if keep_hours <= 0:
@@ -104,6 +132,7 @@ def purge(photo_dir: Path, keep_hours: float) -> int:
             if p.stat().st_mtime < limit:
                 p.unlink()
                 thumb_path(p).unlink(missing_ok=True)
+                note_path(p).unlink(missing_ok=True)
                 removed += 1
         except FileNotFoundError:
             pass

@@ -166,3 +166,16 @@ def test_speech_failure_is_logged_once(tmp_path, caplog):
         m.say("いち")
         m.say("にー")
     assert sum("声が出ていません" in r.message for r in caplog.records) == 1
+
+
+def test_photo_folder_deleted_during_the_event(tmp_path):
+    """会場で写真フォルダごと消されても、次の 1 枚はフォルダを作り直して撮れる。"""
+    import shutil
+
+    d = tmp_path / "photos"
+    w = World([Person(0, smile=0.9)])
+    m = make(w, d)
+    m.compose()
+    assert m.shoot()
+    shutil.rmtree(d)
+    assert m.shoot() and len(list(d.glob("*.jpg"))) == 1

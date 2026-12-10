@@ -27,9 +27,9 @@ class FakeClient:
 
     def create(self, **kw):
         self.requests.append(kw)
+        answer = self.answers.pop(0) if self.answers else {}  # 頼まれた順に答えを決める（並行でも入れ違わない）
         if self.delay:
             time.sleep(self.delay)
-        answer = self.answers.pop(0) if self.answers else {}
         if isinstance(answer, Exception):
             raise answer
         return SimpleNamespace(stop_reason=self.stop_reason,
@@ -178,7 +178,8 @@ def test_real_sdk_builds_the_request_and_parses_the_answer():
 
 def test_robot_keeps_running_while_ai_thinks(tmp_path):
     """AI の答えを待つ間も robot.run を回す（止まった顔・止まった制御にならない）。"""
-    client = FakeClient({"good_point": "いい感じだね", "next_pose": "つぎはピースして"}, delay=0.3)
+    client = FakeClient({"advice": "ピースして"}, {"good_point": "いい感じだね", "next_pose": "つぎはピースして"},
+                        delay=0.3)
     d = Director("", client=client)
     w = World([Person(0, smile=0.9)])
     m = make(w, tmp_path, director=d)
@@ -219,3 +220,42 @@ def test_abandoned_ai_job_counts_once_and_late_answers_are_ignored():
     assert job.wait() is None and d.failures == 1
     time.sleep(0.4)
     assert job.take() is None and d.failures == 1
+
+
+def test_gallery_album_groups_pose_shots_and_shows_reviews(tmp_path):
+    import json as _json
+    import urllib.request
+
+    from gallery import serve
+
+    w = World([Person(-3, smile=0.9), Person(3, smile=0.9)])
+    m = make(w, tmp_path, shots=2)
+    assert m.compose()
+    m.photo_session()
+    assert m.compose()
+    m.photo_session()
+    srv = serve(tmp_path, 0, "http://x/")
+    try:
+        port = srv.server_address[1]
+        album = _json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/album.json").read())
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    finally:
+        srv.shutdown()
+    assert len(album) == 4
+    groups = [p["group"] for p in album]
+    assert groups[0] == groups[1] != groups[2] == groups[3]  # 新しい組から、2 枚ずつ
+    assert all(p["caption"] for p in album)
+    assert album[0]["pose"] == L.POSES[0] and album[1]["pose"] == ""
+    assert "textContent" in page and "innerHTML" not in page  # AI のひとことを HTML として入れない
+
+
+def test_purge_removes_notes(tmp_path):
+    import os
+
+    import photo
+
+    p = photo.save(FRAME, tmp_path)
+    photo.write_note(p, caption="x")
+    old = time.time() - 7200
+    os.utime(p, (old, old))
+    assert photo.purge(tmp_path, 1) == 1 and not photo.note_path(p).exists()

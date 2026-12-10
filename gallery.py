@@ -25,7 +25,7 @@ from pathlib import Path
 
 import segno
 
-from photo import sort_key
+from photo import read_note, sort_key
 from status import Monitor
 
 PHOTO_NAME = re.compile(r"^/(thumbs/)?[0-9]{4,6}-([0-9]{8}-[0-9]{6}|photo)\.jpg$")
@@ -52,7 +52,13 @@ header p{margin:4px 0 0;color:#666;font-size:.9rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:14px}
 figure{margin:0;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px #0002}
 img{display:block;width:100%}
-figcaption{padding:6px 10px;font-size:.8rem;display:flex;justify-content:space-between}
+figcaption{padding:6px 10px;font-size:.8rem;display:flex;justify-content:space-between;gap:8px}
+figcaption .say{color:#444}
+figcaption a{white-space:nowrap}
+figcaption .say:empty{display:none}
+figure .pose{padding:0 10px 6px;font-size:.75rem;color:#b5651d}
+figure .pose:empty{display:none}
+h2{font-size:.95rem;margin:18px 0 0;color:#555}
 a{color:#b5651d}
 .empty{color:#888;padding:40px 0;text-align:center}
 </style></head><body>
@@ -66,33 +72,54 @@ a{color:#b5651d}
 <div id="live"><img id="liveimg" alt="Palmimo が見ている映像">
 <p>枠の色: 緑 = 笑顔、黄 = まだ、赤 = 目をつぶっている</p></div>
 <div id="hero"></div>
-<div class="grid" id="grid"></div>
+<div id="grid"></div>
 <script>
 let shown = "";
-function fig(name, big) {
-  const f = document.createElement("figure");
-  const src = big ? name : "thumbs/" + name;
-  f.innerHTML = `<a href="${name}"><img src="${src}" loading="lazy" alt=""></a>` +
-    `<figcaption><span>${name.replace(".jpg", "")}</span><a href="${name}" download>保存</a></figcaption>`;
+function el(tag, cls, text) {  // 文字は textContent で入れる（ひとことは AI が書くことがあるので HTML にしない）
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function fig(p, big) {
+  const f = el("figure"), a = el("a"), img = el("img");
+  a.href = p.name; img.src = big ? p.name : "thumbs/" + p.name; img.loading = "lazy"; img.alt = p.caption || "";
+  a.appendChild(img); f.appendChild(a);
+  f.appendChild(el("div", "pose", p.pose ? "お題: " + p.pose.replace(/^つぎは、?/, "") : ""));
+  const cap = el("figcaption"), save = el("a", "", "保存");
+  save.href = p.name; save.download = p.name;
+  cap.append(el("span", "say", p.caption || ""), save);
+  f.appendChild(cap);
   return f;
 }
 async function refresh() {
   try {
-    const names = await (await fetch("photos.json", {cache: "no-store"})).json();
-    const key = names.join("|");
+    const album = await (await fetch("album.json", {cache: "no-store"})).json();
+    const key = JSON.stringify(album);
     if (key === shown) return;
     shown = key;
     const hero = document.getElementById("hero"), grid = document.getElementById("grid");
     hero.replaceChildren(); grid.replaceChildren();
-    if (!names.length) { hero.innerHTML = '<p class="empty">まだ写真はありません。Palmimo の前に並んでみてください！</p>'; return; }
-    hero.appendChild(fig(names[0], true));
-    names.slice(1).forEach(n => grid.appendChild(fig(n, false)));
+    if (!album.length) { hero.appendChild(el("p", "empty", "まだ写真はありません。Palmimo の前に並んでみてください！")); return; }
+    hero.appendChild(fig(album[0], true));
+    // 同じ組の写真をまとめる（新しい組から）
+    const groups = [];
+    album.forEach(p => { const g = groups[groups.length - 1]; if (g && g.id === p.group) g.items.push(p); else groups.push({id: p.group, items: [p]}); });
+    const total = groups.length;
+    groups.forEach((g, i) => {
+      const items = i === 0 ? g.items.slice(1) : g.items;
+      if (!items.length) return;
+      grid.appendChild(el("h2", "", `${total - i} 組目` + (g.items.length > 1 ? `（${g.items.length} 枚）` : "")));
+      const box = el("div", "grid");
+      items.forEach(p => box.appendChild(fig(p, false)));
+      grid.appendChild(box);
+    });
   } catch (e) { /* ロボットが再起動中など。次の回で取り直す */ }
 }
 async function status() {
   try {
     const s = await (await fetch("status.json", {cache: "no-store"})).json();
-    document.getElementById("state").textContent = s.label + (s.detail ? "（" + s.detail + "）" : "");
+    document.getElementById("state").textContent = (s.label || "") + (s.detail ? "（" + s.detail + "）" : "");
     document.getElementById("people").textContent = s.people_in_view ? `${s.people_in_view} 人見えています` : "";
   } catch (e) { document.getElementById("state").textContent = "つながっていません"; }
 }
@@ -192,6 +219,13 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/photos.json":
             names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True)]
             return self._send(json.dumps(names).encode(), "application/json")
+        if path == "/album.json":
+            album = []
+            for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True):
+                note = read_note(p)
+                album.append({"name": p.name, "group": str(note.get("group", p.stem)),
+                              "caption": str(note.get("caption", ""))[:80], "pose": str(note.get("pose", ""))[:80]})
+            return self._send(json.dumps(album, ensure_ascii=False).encode(), "application/json; charset=utf-8")
         if path == "/status.json":
             data = self.monitor.snapshot() if self.monitor else {}
             return self._send(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")

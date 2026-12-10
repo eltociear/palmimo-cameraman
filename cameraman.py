@@ -169,6 +169,7 @@ class Cameraman:
         self._speech_failed = False
         self._reviewed: set[str] = set()  # この組にもう言った講評
         self._pose_job = None  # 構図合わせ中に頼んだ、AI のポーズの提案
+        self._group_id: str | None = None  # いま撮っている組（1 枚目の写真の名前）
         self.director = director
         self._last_seen = None  # (frame, group)
         self.trail = trail
@@ -680,6 +681,8 @@ class Cameraman:
         logger.info("保存: %s（%d 人, 笑顔 %.2f, 目つぶり %d, 点数 %.1f）",
                     path.name, len(group), group.mean_smile, group.closed_eyes, s)
         self.monitor.shot(path.name, len(group), group.mean_smile, group.closed_eyes)
+        photo.write_note(path, group=self._group_id or path.stem, pose=pose)
+        self._group_id = self._group_id or path.stem  # この組の写真は、1 枚目の名前でまとめる
         return Shot(path, group, s, frame)
 
     def _take(self, blinks: BlinkBaseline, *, first: bool, smile: bool = True) -> tuple[float, Group, object] | None:
@@ -770,6 +773,7 @@ class Cameraman:
             bright = photo.brightness(shot.frame) if shot.frame is not None else 128.0
             review = review_offline(len(g), g.mean_smile, g.closed_eyes, bright, cx, self._reviewed)
         self._reviewed.add(review.good_point)
+        photo.write_note(shot.path, caption=review.good_point)
         self.face("HAPPY")
         self.say(review.good_point)
         self.trace("review", review.good_point + (f" / 次: {review.next_pose}" if review.next_pose else ""))
@@ -794,6 +798,7 @@ class Cameraman:
     def photo_session(self) -> list[Shot]:
         """1 組ぶんの撮影: 1 枚目 → 講評 → ポーズを変えて shots 枚まで。"""
         self._reviewed: set[str] = set()
+        self._group_id = None
         self.suggest_pose()
         shot = self.shoot()
         if not shot:
