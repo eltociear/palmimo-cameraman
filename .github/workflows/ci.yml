@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+
+  # Palmimo（Raspberry Pi 5, aarch64, Python 3.13）でソースからのビルドなしに入るか
+  robot-wheels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/reqs.txt
+          uv pip install --dry-run --no-build --python-platform aarch64-unknown-linux-gnu --python-version 3.13 -r /tmp/reqs.txt

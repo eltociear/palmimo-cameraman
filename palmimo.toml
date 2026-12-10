@@ -1,21 +1,31 @@
 # 仕様: https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md
 schema = 1
 name = "cameraman"
-description = "人が集まると構図を整え、全員が笑った瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
+description = "人が集まると構図を整え、全員が笑って目を開けた瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
 thumbnail = "📸"
 tags = ["camera", "photo"]
 command = [
     "python", "main.py",
+    "--mode", "{mode}",
     "--host", "{host}",
     "--port", "{port}",
     "--min-people", "{min_people}",
     "--max-back-steps", "{max_back_steps}",
     "--smile-threshold", "{smile_threshold}",
     "--smile-timeout", "{smile_timeout}",
+    "--max-retakes", "{max_retakes}",
+    "--barker-interval", "{barker_interval}",
     "--resolution", "{resolution}",
+    "{stamp}",
 ]
 url = "http://{host}:{port}/"
 devices = ["motor_display", "camera", "audio"]
+
+[params.mode]
+type = "enum"
+choices = ["run", "calibrate"]
+default = "run"
+description = "run = 撮影。calibrate = 最初に 1 回、1 人に正面に立ってもらい、カメラの画角と首・体の回る向きを測る"
 
 [params.port]
 type = "int"
@@ -29,7 +39,7 @@ type = "int"
 default = 1
 min = 1
 max = 20
-description = "この人数以上の顔が映ったら撮影を始める"
+description = "この人数以上が 1.5 秒映り続けたら撮影を始める"
 
 [params.max_back_steps]
 type = "int"
@@ -52,8 +62,28 @@ min = 2
 max = 30
 description = "カウントダウンのあと、笑顔を待つ最大秒数"
 
+[params.max_retakes]
+type = "int"
+default = 1
+min = 0
+max = 3
+description = "目をつぶった人や写らなかった人がいたときに撮り直す最大回数"
+
+[params.barker_interval]
+type = "int"
+default = 40
+min = 0
+max = 600
+description = "誰もいないときに「記念写真いかがですかー」と呼び込む間隔（秒）。0 で呼び込まない"
+
 [params.resolution]
 type = "enum"
 choices = ["full", "half"]
 default = "full"
-description = "写真の解像度（full = 2592x1944, half = 1296x972）"
+description = "写真の解像度（full = 2592x1944, half = 1296x972）。動きが重いときは half に"
+
+[params.stamp]
+type = "bool"
+default = true
+flag = "--stamp"
+description = "写真の右下に日付を入れる"

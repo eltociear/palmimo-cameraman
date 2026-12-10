@@ -1,0 +1,117 @@
+"""テスト用の「ロボット + カメラ + 顔検出」をまとめた小さな世界。
+
+人は角度（度、右が +、下が +）で置く。ロボットが下がると見かけの角度と顔の大きさが縮み、
+首や体を回すと視野が動く。フレームの端で見切れた顔は検出されない（本物の YuNet と同じ）。
+モデルもハードも要らないので、ふるまいのロジックだけを素早く確かめられる。
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from vision import Face, Group
+
+
+@dataclass
+class Person:
+    h: float  # 左右の角度
+    v: float = -5.0  # 上下の角度（少し上）
+    smile: float = 0.9
+    blink: float = 0.0  # 目つぶり度。blink_until までこの値
+    blink_until: float = 0.0
+
+
+@dataclass
+class World:
+    people: list[Person]
+    face_deg: float = 7.0  # 顔の見かけの幅（距離 1 のとき）
+    hfov: float = 60.0
+    vfov: float = 45.0
+    yaw_sign: int = 1
+    pitch_sign: int = 1
+    rotate_sign: int = 1
+    rotate_rate: float = 40.0  # 度/秒
+    brightness: int = 130
+
+    t: float = 0.0
+    yaw: float = 0.0
+    pitch: float = 0.0
+    body: float = 0.0
+    dist: float = 1.0
+    motion: str | None = None
+    said: list[str] = field(default_factory=list)
+    moves: list[str] = field(default_factory=list)
+    faces_shown: list[str] = field(default_factory=list)
+
+    # ---- 時計 ----
+    def clock(self) -> float:
+        return self.t
+
+    # ---- Palmimo の代わり ----
+    def say(self, text):
+        self.said.append(text)
+        return None
+
+    def set_expression(self, name):
+        self.faces_shown.append(name)
+
+    def look(self, p, y):
+        self.pitch, self.yaw = p.value, y.value
+        return True
+
+    def run(self, seconds=None, steps=None):
+        s = seconds or 0.0
+        if self.motion == "backward":
+            self.dist += 0.5 * s
+        elif self.motion == "forward":
+            self.dist -= 0.5 * s
+        elif self.motion == "rotate_right":
+            self.body += self.rotate_sign * self.rotate_rate * s
+        elif self.motion == "rotate_left":
+            self.body -= self.rotate_sign * self.rotate_rate * s
+        self.t += s
+
+    def stop(self):
+        self.motion = None
+
+    def __getattr__(self, name):  # backward / forward / rotate_* / wave / clap
+        if name in {"backward", "forward", "rotate_right", "rotate_left", "wave", "clap"}:
+            def start():
+                self.motion = name
+                self.moves.append(name)
+            return start
+        raise AttributeError(name)
+
+    # ---- FrameFeed の代わり ----
+    def fresh(self, *, after=None, timeout=3.0):
+        self.t += 0.05
+        rng = np.random.default_rng(int(self.t * 1000))
+        return np.clip(rng.normal(self.brightness, 25, (48, 64, 3)), 0, 255).astype(np.uint8)
+
+    # ---- FaceFinder の代わり ----
+    def find(self, frame, *, expressions=False):
+        view_h = self.body + self.yaw_sign * self.yaw
+        view_v = self.pitch_sign * self.pitch
+        half = self.face_deg / 2 / self.dist
+        faces = []
+        for p in self.people:
+            h, v = p.h / self.dist, p.v / self.dist
+            x0 = 0.5 + (h - half - view_h) / self.hfov
+            x1 = 0.5 + (h + half - view_h) / self.hfov
+            y0 = 0.5 + (v - half * 1.2 - view_v) / self.vfov
+            y1 = 0.5 + (v + half * 1.2 - view_v) / self.vfov
+            if x0 < 0 or x1 > 1 or y0 < 0 or y1 > 1:
+                continue  # 見切れた顔は見つからない
+            blink = p.blink if self.t < p.blink_until else 0.0
+            faces.append(Face(x0, y0, x1, y1, p.smile if expressions else 0.0, blink if expressions else 0.0))
+        return Group(sorted(faces, key=lambda f: f.cx))
+
+
+def args(**over) -> argparse.Namespace:
+    base = dict(min_people=1, max_back_steps=3, compose_timeout=25.0, smile_threshold=0.5, smile_timeout=2.0,
+                shutter_window=0.3, max_retakes=1, barker_interval=0.0, rearm_seconds=45.0, stamp=False)
+    base.update(over)
+    return argparse.Namespace(**base)
