@@ -130,8 +130,10 @@ class SceneCapture:
     首を右に振れば景色が左へ流れる。stuck=True なら首の向きを無視する（首が動かない故障）。
     """
 
-    def __init__(self, scene, driver, *, fps: float = 10.0, stuck: bool = False) -> None:
+    def __init__(self, scene, driver, *, fps: float = 10.0, stuck: bool = False, empty=None,
+                 cycle: tuple[float, float] | None = None) -> None:
         self.scene, self.driver, self.stuck = scene, driver, stuck
+        self.empty, self.cycle, self.t0 = empty, cycle, time.monotonic()
         self._dt, self._next = 1.0 / fps, time.monotonic()
 
     def isOpened(self):  # noqa: N802
@@ -150,11 +152,16 @@ class SceneCapture:
         self._next = max(self._next + self._dt, time.monotonic())
         yaw = 0.0 if self.stuck else (self.driver.positions.get("neck_yaw", 2048) - 2048) / TICKS_PER_DEG
         yaw += BODY["deg"]  # 体ごと回った分
-        h, w = self.scene.shape[:2]
+        scene = self.scene
+        if self.cycle:  # 人が来て（on 秒）、去る（off 秒）をくり返す
+            on, off = self.cycle
+            if (time.monotonic() - self.t0) % (on + off) >= on:
+                scene = self.empty
+        h, w = scene.shape[:2]
         x0 = int(round(w / 2 + yaw * PX_PER_DEG - 640))
         x0 = max(0, min(w - 1280, x0))
         y0 = (h - 720) // 2
-        return True, self.scene[y0:y0 + 720, x0:x0 + 1280].copy()
+        return True, scene[y0:y0 + 720, x0:x0 + 1280].copy()
 
     def grab(self):
         return True
@@ -194,6 +201,8 @@ def main_rig() -> None:
     ap.add_argument("--people", help="人の角度（例: -10,0,10）。首の向きで景色が動くカメラになる")
     ap.add_argument("--stuck-neck", action="store_true", help="首が動かない故障をまねる")
     ap.add_argument("--expect-photos", type=int, default=None, help="少なくともこの枚数を撮っていなければ失敗")
+    ap.add_argument("--cycle", help="人が来ている秒数,いない秒数（例: 45,20）。長時間の通し運転（ソーク）に")
+    ap.add_argument("--max-rss-growth-mb", type=float, default=None, help="メモリの増え方の上限（最初の 1 分以降）")
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args()
 
@@ -212,7 +221,9 @@ def main_rig() -> None:
     driver = FakeServoDriver()
     if a.people:
         scene = make_scene(a.face, [float(v) for v in a.people.split(",")])
-        cv2.VideoCapture = lambda dev, *x: SceneCapture(scene, driver, stuck=a.stuck_neck)
+        cycle = tuple(float(v) for v in a.cycle.split(",")) if a.cycle else None
+        empty = make_scene(a.face, [])
+        cv2.VideoCapture = lambda dev, *x: SceneCapture(scene, driver, stuck=a.stuck_neck, empty=empty, cycle=cycle)
     else:
         cv2.VideoCapture = lambda dev, *x: LoopingCapture(dev, *x) if isinstance(dev, str) else _RealCapture(dev, *x)
 
@@ -229,8 +240,23 @@ def main_rig() -> None:
         print(f"[rig] {a.seconds:.0f} 秒たったので SIGTERM（Portal の「停止」）", flush=True)
         os.kill(os.getpid(), signal.SIGTERM)
 
-    threading.Thread(target=stop_later, daemon=True).start()
     t0 = time.monotonic()
+    threading.Thread(target=stop_later, daemon=True).start()
+    rss: list[tuple[float, float]] = []
+
+    def watch_memory():
+        import subprocess
+
+        while True:
+            try:
+                kb = float(subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True,
+                                          text=True).stdout.strip())
+                rss.append((time.monotonic() - t0, kb / 1024))
+            except ValueError:
+                pass
+            time.sleep(10)
+
+    threading.Thread(target=watch_memory, daemon=True).start()
     main.main(["--mode", a.mode, "--port", "0", "--data-dir", str(tmp / "data"), "--debug", *a.rest])
     photos = sorted((tmp / "data" / "photos").glob("*.jpg"))
     print(f"[rig] 体の向き {BODY['deg']:+.0f}°", flush=True)
@@ -240,6 +266,13 @@ def main_rig() -> None:
     assert driver.writes > 0, "サーボに一度も書いていない"
     if a.expect_photos is not None:
         assert len(photos) >= a.expect_photos, f"写真が {len(photos)} 枚（{a.expect_photos} 枚は撮れるはず）"
+    if rss:
+        later = [mb for t, mb in rss if t >= 60] or [mb for _, mb in rss]
+        growth = later[-1] - later[0]
+        print(f"[rig] メモリ: 最初 {rss[0][1]:.0f} MB → 1 分後 {later[0]:.0f} MB → 最後 {later[-1]:.0f} MB"
+              f"（1 分後からの増え方 {growth:+.0f} MB、最大 {max(mb for _, mb in rss):.0f} MB）", flush=True)
+        if a.max_rss_growth_mb is not None:
+            assert growth <= a.max_rss_growth_mb, f"メモリが {growth:.0f} MB 増え続けている"
     print("[rig] OK", flush=True)
 
 

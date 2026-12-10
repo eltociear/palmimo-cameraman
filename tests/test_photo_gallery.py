@@ -221,3 +221,45 @@ def test_silent_client_does_not_hold_a_thread_forever(server, monkeypatch):
     assert c.recv(10) == b""  # 何も送らない相手は、サーバー側のタイムアウトで切られる
     assert time.monotonic() - t0 < 10
     c.close()
+
+
+def test_album_is_cached_until_photos_or_notes_change(tmp_path, monkeypatch):
+    import numpy as np
+
+    import gallery
+    import photo
+
+    frame = np.zeros((90, 160, 3), np.uint8)
+    p1 = photo.save(frame, tmp_path)
+    reads = []
+    orig = gallery.read_note
+    monkeypatch.setattr(gallery, "read_note", lambda p: (reads.append(p), orig(p))[1])
+    a = gallery.album_json(tmp_path)
+    b = gallery.album_json(tmp_path)
+    assert a == b and len(reads) == 1  # 2 回目はメモを読まない
+    photo.write_note(p1, caption="いいね")
+    assert "いいね" in gallery.album_json(tmp_path).decode()
+    photo.save(frame, tmp_path)
+    assert len(json.loads(gallery.album_json(tmp_path))) == 2
+
+
+def test_zip_has_every_photo(tmp_path):
+    import io
+    import urllib.request
+    import zipfile
+
+    import numpy as np
+
+    import photo
+    from gallery import serve
+
+    frame = np.zeros((90, 160, 3), np.uint8)
+    names = [photo.save(frame, tmp_path).name for _ in range(3)]
+    srv = serve(tmp_path, 0, "http://x/")
+    try:
+        data = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/photos.zip").read()
+    finally:
+        srv.shutdown()
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert z.namelist() == names and z.testzip() is None
+    assert all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist())

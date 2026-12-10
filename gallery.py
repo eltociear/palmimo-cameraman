@@ -15,6 +15,7 @@ import functools
 import html
 import io
 import json
+import os
 import re
 import socket
 import threading
@@ -59,6 +60,7 @@ figcaption .say:empty{display:none}
 figure .pose{padding:0 10px 6px;font-size:.75rem;color:#b5651d}
 figure .pose:empty{display:none}
 h2{font-size:.95rem;margin:18px 0 0;color:#555}
+.all{text-align:center;margin:24px 0 8px;font-size:.85rem}
 a{color:#b5651d}
 .empty{color:#888;padding:40px 0;text-align:center}
 </style></head><body>
@@ -73,6 +75,7 @@ a{color:#b5651d}
 <p>枠の色: 緑 = 笑顔、黄 = まだ、赤 = 目をつぶっている</p></div>
 <div id="hero"></div>
 <div id="grid"></div>
+<p class="all"><a href="photos.zip" download>写真をぜんぶまとめて保存（zip）</a></p>
 <script>
 let shown = "";
 function el(tag, cls, text) {  // 文字は textContent で入れる（ひとことは AI が書くことがあるので HTML にしない）
@@ -219,13 +222,10 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/photos.json":
             names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True)]
             return self._send(json.dumps(names).encode(), "application/json")
+        if path == "/photos.zip":
+            return self._zip()
         if path == "/album.json":
-            album = []
-            for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True):
-                note = read_note(p)
-                album.append({"name": p.name, "group": str(note.get("group", p.stem)),
-                              "caption": str(note.get("caption", ""))[:80], "pose": str(note.get("pose", ""))[:80]})
-            return self._send(json.dumps(album, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return self._send(album_json(Path(self.directory)), "application/json; charset=utf-8")
         if path == "/status.json":
             data = self.monitor.snapshot() if self.monitor else {}
             return self._send(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -253,6 +253,46 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _zip(self) -> None:
+        """撮った写真を全部まとめた zip（主催者が最後に持ち帰る用）。
+
+        JPEG はもう縮まないので無圧縮で、写真を 1 枚ずつ流す（5MP × 何百枚でもメモリを使わない）。
+        """
+        import zipfile
+
+        class _Out(io.RawIOBase):  # zipfile は書き込み先に tell() を求める。数えるだけの包み
+            def __init__(self, w):
+                self.w, self.n = w, 0
+
+            def writable(self):
+                return True
+
+            def write(self, b):
+                self.w.write(b)
+                self.n += len(b)
+                return len(b)
+
+            def tell(self):
+                return self.n
+
+        photos = sorted(Path(self.directory).glob("*.jpg"), key=sort_key)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="palmimo-photos.zip"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            with zipfile.ZipFile(_Out(self.wfile), "w", zipfile.ZIP_STORED) as z:
+                for p in photos:
+                    try:
+                        z.write(p, p.name)
+                    except FileNotFoundError:  # 途中で古い写真が自動で消された
+                        pass
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # スマホがダウンロードをやめた
 
     def _live(self) -> None:
         """見ている間だけ、最大 LIVE_FPS 枚/秒で配る。新しいフレームが無ければ送らない。"""
@@ -301,6 +341,38 @@ class Gallery(ThreadingHTTPServer):
         self._stopping.set()
         super().shutdown()
         self.server_close()
+
+
+_album_lock = threading.Lock()
+_album_cache: dict[Path, tuple[tuple, bytes]] = {}
+
+
+def _dir_stamp(d: Path) -> tuple:
+    try:
+        return d.stat().st_mtime_ns, len(os.listdir(d))
+    except OSError:
+        return 0, 0
+
+
+def album_json(photo_dir: Path) -> bytes:
+    """写真とメモの一覧（新しい順）。スマホが何台も 3 秒ごとに読むので、フォルダが変わったときだけ作り直す。
+
+    写真の追加・削除は写真フォルダの、メモの書き換え（os.replace）は notes フォルダの更新時刻が変わる。
+    """
+    stamp = (_dir_stamp(photo_dir), _dir_stamp(photo_dir / "notes"))
+    with _album_lock:
+        hit = _album_cache.get(photo_dir)
+        if hit and hit[0] == stamp:
+            return hit[1]
+    album = []
+    for p in sorted(photo_dir.glob("*.jpg"), key=sort_key, reverse=True):
+        note = read_note(p)
+        album.append({"name": p.name, "group": str(note.get("group", p.stem)),
+                      "caption": str(note.get("caption", ""))[:80], "pose": str(note.get("pose", ""))[:80]})
+    body = json.dumps(album, ensure_ascii=False).encode()
+    with _album_lock:
+        _album_cache[photo_dir] = (stamp, body)
+    return body
 
 
 def qr_text(url: str) -> str:

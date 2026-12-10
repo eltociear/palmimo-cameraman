@@ -71,3 +71,5 @@ jobs:
         run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-8,0,8 --stuck-neck --mode run --seconds 50 --expect-photos 1 -- --shots 1
       - name: rig - group off to the side
         run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=40,48 --mode run --seconds 70 --expect-photos 1 -- --shots 1 --max-back-steps 0
+      - name: rig - soak (parties come and go for 5 minutes)
+        run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-6,0,6 --cycle 45,20 --mode run --seconds 300 --expect-photos 6 --max-rss-growth-mb 150 -- --shots 2 --rearm-seconds 30
