@@ -57,7 +57,7 @@ def test_error_in_one_session_is_recovered(tmp_path):
     m.session = flaky
     with pytest.raises(KeyboardInterrupt):
         m.loop()
-    assert calls["n"] == 2 and any("やり直しますね" in s for s in w.said)
+    assert calls["n"] == 2 and any("やり直すね" in s for s in w.said)
 
 
 def test_repeated_errors_stop_the_app(tmp_path):
@@ -70,7 +70,7 @@ def test_repeated_errors_stop_the_app(tmp_path):
     m.session = broken
     with pytest.raises(RuntimeError):
         m.loop()
-    assert sum("やり直しますね" in s for s in w.said) == 2  # 3 回目で止める
+    assert sum("やり直すね" in s for s in w.said) == 2  # 3 回目で止める
 
 
 def test_dead_camera_is_announced_once(tmp_path):

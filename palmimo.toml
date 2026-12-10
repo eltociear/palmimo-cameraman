@@ -18,15 +18,17 @@ command = [
     "--resolution", "{resolution}",
     "--keep-hours", "{keep_hours}",
     "{stamp}",
+    "{hide_live}",
+    "{debug}",
 ]
 url = "http://{host}:{port}/"
 devices = ["motor_display", "camera", "audio"]
 
 [params.mode]
 type = "enum"
-choices = ["run", "calibrate"]
+choices = ["run", "calibrate", "check"]
 default = "run"
-description = "run = 撮影。calibrate = 最初に 1 回、1 人に正面に立ってもらい、カメラの画角と首・体の回る向きを測る"
+description = "run = 撮影。calibrate = 最初に 1 回、1 人に正面に立ってもらい、カメラの画角と首・体の回る向きを測る。check = 実機の点検（声・顔・カメラ・首・脚を順に試す）"
 
 [params.port]
 type = "int"
@@ -95,3 +97,15 @@ default = 0
 min = 0
 max = 720
 description = "これより古い写真を自動で消す（時間）。0 で消さない。写真は同じ LAN の誰でも見られるので、イベントでは 12 など"
+
+[params.hide_live]
+type = "bool"
+default = false
+flag = "--no-live"
+description = "オンにすると、ギャラリーで「Palmimo の目」（いまのカメラ映像）を配らず、撮った写真だけを見せる。映りたくない人がいる会場向け"
+
+[params.debug]
+type = "bool"
+default = false
+flag = "--debug"
+description = "判断の記録（何を見てどう決めたか）を残し、ギャラリーの /debug で見られるようにする。実機の調整用"

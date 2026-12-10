@@ -43,7 +43,7 @@ def test_never_backs_up_more_than_allowed(tmp_path):
     m = make(w, tmp_path, max_back_steps=1)
     m.compose()
     assert w.moves.count("backward") == 1
-    assert any("ぎゅっと寄って" in s for s in w.said)
+    assert any("ぎゅーっと寄って" in s for s in w.said)
 
 
 def test_turns_body_when_neck_cannot_reach(tmp_path):
@@ -67,14 +67,14 @@ def test_asks_straggler_to_move_in(tmp_path):
     w = World([Person(-30), Person(0), Person(5)])
     m = make(w, tmp_path)
     m.compose()
-    assert any("向かって左の方" in s for s in w.said)
+    assert any("向かって左の人" in s for s in w.said)
 
 
 def test_gives_up_when_everyone_leaves(tmp_path):
     w = World([])
     m = make(w, tmp_path)
     assert not m.compose()
-    assert any("誰もいなくなっちゃった" in s for s in w.said)
+    assert any("どこ行っちゃった" in s for s in w.said)
 
 
 def test_shoot_saves_best_photo(tmp_path):
@@ -145,7 +145,7 @@ def test_waits_for_group_to_leave_before_next(tmp_path):
     w = World([Person(0)])
     m = make(w, tmp_path, rearm_seconds=10.0)
     m.wait_until_gone()
-    assert w.t >= 10.0 and any("もう一枚撮りますか" in s for s in w.said)
+    assert w.t >= 10.0 and any("もう一枚撮る？" in s for s in w.said)
 
     w2 = World([Person(0)])
     m2 = make(w2, tmp_path)
@@ -228,8 +228,8 @@ def _row(*xs, w=0.05):
 @pytest.mark.parametrize("xs, expect", [
     ((0.10, 0.40, 0.47, 0.54), "向かって左"),   # 左端だけ離れている
     ((0.20, 0.27, 0.34, 0.70), "向かって右"),   # 右端だけ離れている
-    ((0.10, 0.35, 0.60, 0.85), "みなさん"),     # 全員ばらけている
-    ((0.20, 0.60), "おふたり"),
+    ((0.10, 0.35, 0.60, 0.85), "みんな"),       # 全員ばらけている
+    ((0.20, 0.60), "ふたりとも"),
     ((0.30, 0.37, 0.44, 0.51), None),           # 肩を並べている
     ((0.40,), None),
 ])
@@ -242,10 +242,10 @@ def test_chatter_is_dropped_instead_of_piling_up(tmp_path):
     w = World([Person(0)])
     m = make(w, tmp_path)
     m.say("いきますよー！", wait=False)  # まだ話している
-    assert not m.chat("ちょっと暗いですね")
-    assert "ちょっと暗いですね" not in w.said
+    assert not m.chat("ちょっと暗いかも")
+    assert "ちょっと暗いかも" not in w.said
     w.t += 5
-    assert m.chat("ちょっと暗いですね")
+    assert m.chat("ちょっと暗いかも")
 
 
 def test_cheese_cuts_off_chatter(tmp_path):
@@ -260,7 +260,7 @@ def test_same_advice_is_given_at_most_twice(tmp_path):
     w = World([Person(-30), Person(0), Person(5)])  # 左の人がずっと離れたまま
     m = make(w, tmp_path, compose_timeout=60)
     m.compose()
-    assert 1 <= sum("向かって左の方" in s for s in w.said) <= 2
+    assert 1 <= sum("向かって左の人" in s for s in w.said) <= 2
 
 
 def test_one_missed_detection_does_not_restart_the_trigger(tmp_path):
@@ -355,3 +355,36 @@ def test_trip_from_before_a_walk_is_not_blamed_on_the_legs(tmp_path):
     w.pending_trips.append("rail sag while idle")
     assert m.walk("backward")
     assert m.legs_ok
+
+
+def view(w: World) -> float:
+    """いまカメラの真ん中が向いている角度（体の正面が 0）。"""
+    return w.body + w.yaw_sign * w.yaw
+
+
+def test_turns_neck_toward_someone_off_to_the_side(tmp_path):
+    w = World([Person(18)])
+    m = make(w, tmp_path)
+    m.wait_for_people()
+    assert abs(view(w) - 18) < 8 and w.body == 0  # 首だけで向く
+
+
+def test_turns_body_toward_someone_beyond_the_neck(tmp_path):
+    w = World([Person(-50)])  # 首を振りきっても真ん中に来ない（首 ±25°）
+    m = make(w, tmp_path)
+    m.wait_for_people()
+    assert abs(view(w) + 50) < 12 and w.body < -10  # 体ごと向いた
+
+
+def test_finds_people_outside_the_view_by_scanning(tmp_path):
+    w = World([Person(45)])  # 正面からは見えない（画角 ±30°）
+    m = make(w, tmp_path)
+    m.wait_for_people()
+    assert abs(view(w) - 45) < 12 and w.t >= 6.0  # 6 秒見えなかったら首を振って探し、見つけて向いた
+
+
+def test_does_not_fidget_when_people_are_nearly_centered(tmp_path):
+    w = World([Person(3)])
+    m = make(w, tmp_path)
+    m.wait_for_people()
+    assert w.yaw == 0 and w.body == 0

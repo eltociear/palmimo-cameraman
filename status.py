@@ -5,12 +5,18 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import re
 import threading
 import time
+from pathlib import Path
 
 import cv2
 
 from vision import Group
+
+logger = logging.getLogger("cameraman")
 
 STATES = {
     "starting": ("起動中", "STARTING"),
@@ -21,6 +27,8 @@ STATES = {
     "shooting": ("撮影中！", "SHOOTING"),
     "celebrating": ("撮れました！", "DONE"),
     "calibrating": ("キャリブレーション中", "CALIBRATING"),
+    "checking": ("点検中", "CHECKING"),
+    "checked": ("点検おわり（結果はログと /status.json）", "CHECKED"),
     "error": ("調子が悪いので立て直しています", "RECOVERING"),
 }
 
@@ -107,3 +115,53 @@ def draw(frame, group: Group, caption: str, smile_threshold: float, width: int =
     cv2.rectangle(img, (0, 0), (iw, 24), (0, 0, 0), -1)
     cv2.putText(img, f"{caption}  faces: {len(group)}", (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
     return img
+
+
+class DebugTrail:
+    """判断のたびに「何を見て、どう決めたか」を注釈つきの小さな画像で残す（実機確認・不具合調べ用）。
+
+    画像には英数字のラベルと顔の枠、理由（日本語）は一覧の JSON に書く。古いものから消して
+    ``limit`` 枚までにする。ギャラリーの ``/debug`` で新しい順に見られる。
+    """
+
+    def __init__(self, directory: Path, limit: int = 300) -> None:
+        self.dir = Path(directory)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.limit = limit
+        self._lock = threading.Lock()
+        self._entries: list[dict] = []
+        self._seq = 0
+        for old in self.dir.glob("*.jpg"):  # 前回の記録は消す（今回の動きだけを見る）
+            old.unlink(missing_ok=True)
+
+    def add(self, label: str, frame, group: Group, note: str, smile_threshold: float = 0.5) -> str:
+        label = re.sub(r"[^a-z0-9+-]", "", label.lower())[:24] or "x"
+        img = draw(frame, group, label, smile_threshold, width=480)
+        ok, data = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        with self._lock:
+            self._seq += 1
+            name = f"{self._seq:06d}-{label}.jpg"
+            if ok:
+                tmp = self.dir / (name + ".part")
+                tmp.write_bytes(data.tobytes())
+                os.replace(tmp, self.dir / name)
+            self._entries.append({"name": name, "label": label, "note": note, "time": time.strftime("%H:%M:%S"),
+                                  "faces": len(group)})
+            while len(self._entries) > self.limit:
+                gone = self._entries.pop(0)
+                (self.dir / gone["name"]).unlink(missing_ok=True)
+        logger.debug("記録 %s: %s", name, note)
+        return name
+
+    def entries(self) -> list[dict]:
+        with self._lock:
+            return list(reversed(self._entries))
+
+    def read(self, name: str) -> bytes | None:
+        with self._lock:
+            if not any(e["name"] == name for e in self._entries):
+                return None
+        try:
+            return (self.dir / name).read_bytes()
+        except OSError:
+            return None

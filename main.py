@@ -21,7 +21,8 @@ from cameraman import Cameraman
 from feed import FrameFeed
 from gallery import page_url, qr_text, serve
 from photo import LOW_DISK_MB, clock_ok, free_mb, purge
-from status import Monitor
+from check import run_check
+from status import DebugTrail, Monitor
 
 logger = logging.getLogger("cameraman")
 
@@ -48,7 +49,7 @@ def build_robot(args: argparse.Namespace):
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="カメラマン Palmimo")
-    p.add_argument("--mode", choices=["run", "calibrate"], default="run")
+    p.add_argument("--mode", choices=["run", "calibrate", "check"], default="run")
     p.add_argument("--port", type=int, default=8080, help="写真ギャラリーのポート")
     p.add_argument("--host", default="localhost", help="LAN の IP が分からないときに URL に使う名前（Portal が {host} を渡す）")
     p.add_argument("--min-people", type=int, default=1)
@@ -64,6 +65,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--keep-hours", type=float, default=0.0, help="これより古い写真を消す（時間、0 で消さない）")
     p.add_argument("--resolution", choices=["full", "half"], default="full")
     p.add_argument("--data-dir", type=Path, default=None, help="写真とキャリブレーションの保存先")
+    p.add_argument("--no-live", dest="live", action="store_false",
+                   help="ギャラリーで「Palmimo の目」（カメラの映像）を配らない")
+    p.add_argument("--debug", action="store_true", help="判断の記録を残し、ギャラリーの /debug で見られるようにする")
     p.add_argument("--local", action="store_true", help="PC の Web カメラで動作確認（ロボットなし）")
     return p.parse_args(argv)
 
@@ -115,21 +119,24 @@ def main(argv: list[str] | None = None) -> None:
     cal = Calibration.load(cal_path)
 
     monitor = Monitor(args.smile_threshold)
-    server = None
+    # 点検・キャリブレーションでも開く（スマホでの見え方や「Palmimo の目」、判断の記録を確かめられる）
+    trail = DebugTrail(data_dir / "debug") if args.debug or args.mode != "run" else None
     if args.mode == "run":
         removed = purge(photo_dir, args.keep_hours)
         if removed:
             logger.info("%d 時間より古い写真を %d 枚消しました", args.keep_hours, removed)
-        url = page_url(args.host, args.port)
-        server = serve(photo_dir, args.port, url, monitor)
-        logger.info("ギャラリー: %s  （写真の保存先: %s）", url, photo_dir)
-        logger.info("スマホでこの QR コードを読むとギャラリーが開きます:\n%s", qr_text(url))
-        if free_mb(photo_dir) < LOW_DISK_MB:
-            logger.warning("空き容量が %.0f MB しかありません。古い写真を消すか keep_hours を設定してください", free_mb(photo_dir))
-        if not clock_ok():
-            logger.warning("時計が合っていないようです（%s）。写真の日付は入れません", time.strftime("%Y-%m-%d"))
     else:
         args.barker_interval = 0  # 測っている間は呼び込まない
+    url = page_url(args.host, args.port)
+    server = serve(photo_dir, args.port, url, monitor, trail=trail, live=args.live)
+    logger.info("ギャラリー: %s  （写真の保存先: %s）", url, photo_dir)
+    if trail is not None:
+        logger.info("判断の記録: %sdebug", url)
+    logger.info("スマホでこの QR コードを読むとギャラリーが開きます:\n%s", qr_text(url))
+    if free_mb(photo_dir) < LOW_DISK_MB:
+        logger.warning("空き容量が %.0f MB しかありません。古い写真を消すか keep_hours を設定してください", free_mb(photo_dir))
+    if not clock_ok():
+        logger.warning("時計が合っていないようです（%s）。写真の日付は入れません", time.strftime("%Y-%m-%d"))
 
     from palmimo_sdk import shutdown
     from vision import FaceFinder
@@ -149,8 +156,14 @@ def main(argv: list[str] | None = None) -> None:
                 raise
             feed.start()
             self_check(feed, finder, monitor)
-            man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor)
-            if args.mode == "calibrate":
+            man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor, trail=trail)
+            if args.mode == "check":
+                run_check(man)
+                shutdown.park(robot)  # 点検はおしまい。トルクを抜いて、ギャラリーだけ「停止」まで開けておく
+                monitor.set_state("checked")
+                while True:
+                    time.sleep(1.0)
+            elif args.mode == "calibrate":
                 try:
                     man.calibrate().save(cal_path)
                     logger.info("保存しました: %s", cal_path)

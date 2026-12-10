@@ -85,6 +85,11 @@ class World:
 
     def set_expression(self, name):
         self.faces_shown.append(name)
+        return "OK"
+
+    def measure_fps(self, seconds=2.0):
+        self.t += seconds
+        return 0.0 if self.camera_dead else 15.0
 
     def look(self, p, y):
         if self.neck_locked:

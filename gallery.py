@@ -124,6 +124,31 @@ def page_url(host: str, port: int) -> str:
     return f"http://{ip or host}:{port}/"
 
 
+DEBUG_NAME = re.compile(r"^/debug/[0-9]{6}-[a-z0-9+-]{1,24}\.jpg$")
+DEBUG_PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Palmimo の判断の記録</title>
+<style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:12px}
+h1{font-size:1.1rem}.e{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid #333;padding:8px 0}
+.e img{width:320px;max-width:50vw;border-radius:4px}.t{font-size:.8rem;color:#999}.l{font-weight:bold}</style></head>
+<body><h1>Palmimo の判断の記録（新しい順・3 秒ごとに更新）</h1><div id="list"></div>
+<script>
+let shown = "";
+async function load() {
+  const r = await fetch("debug.json", {cache: "no-store"}); const es = await r.json();
+  const key = es.map(e => e.name).join(); if (key === shown) return; shown = key;
+  const list = document.getElementById("list"); list.textContent = "";
+  for (const e of es) {
+    const d = document.createElement("div"); d.className = "e";
+    const img = document.createElement("img"); img.src = "debug/" + e.name; img.loading = "lazy";
+    const t = document.createElement("div");
+    const l = document.createElement("div"); l.className = "l"; l.textContent = e.label;
+    const n = document.createElement("div"); n.textContent = e.note;
+    const m = document.createElement("div"); m.className = "t"; m.textContent = e.time + " ・ 顔 " + e.faces;
+    t.append(l, n, m); d.append(img, t); list.append(d);
+  }
+}
+load(); setInterval(load, 3000);
+</script></body></html>"""
 HOST_HEADER = re.compile(r"^[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
 
 
@@ -139,6 +164,8 @@ class _Handler(SimpleHTTPRequestHandler):
     # 寝てしまったスマホや、つないだまま何も送らない相手でスレッドが埋まらないように
     timeout = 15
     monitor: Monitor | None = None
+    trail = None  # DebugTrail（--debug のときだけ）
+    live = True  # 「Palmimo の目」を配るか
     stopping: threading.Event = threading.Event()
 
     def do_HEAD(self) -> None:  # noqa: N802
@@ -158,7 +185,10 @@ class _Handler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            return self._send(PAGE.replace("__URL__", html.escape(self.page_address())).encode(), "text/html; charset=utf-8")
+            page = PAGE.replace("__URL__", html.escape(self.page_address()))
+            if not self.live:
+                page = page.replace('<button id="eye"', '<button hidden id="eye"')
+            return self._send(page.encode(), "text/html; charset=utf-8")
         if path == "/photos.json":
             names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True)]
             return self._send(json.dumps(names).encode(), "application/json")
@@ -168,7 +198,14 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/qr.svg":
             return self._send(_qr_cached(self.page_address()), "image/svg+xml")
         if path == "/live.mjpg":
-            return self._live()
+            return self._live() if self.live else self.send_error(404)
+        if self.trail is not None and path == "/debug":
+            return self._send(DEBUG_PAGE.encode(), "text/html; charset=utf-8")
+        if self.trail is not None and path == "/debug.json":
+            return self._send(json.dumps(self.trail.entries(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        if self.trail is not None and DEBUG_NAME.match(path):
+            data = self.trail.read(path.rsplit("/", 1)[1])
+            return self._send(data, "image/jpeg") if data else self.send_error(404)
         if not PHOTO_NAME.match(path):
             self.send_error(404)
             return None
@@ -239,10 +276,12 @@ def qr_text(url: str) -> str:
     return buf.getvalue()
 
 
-def serve(photo_dir: Path, port: int, url: str, monitor: Monitor | None = None) -> Gallery:
+def serve(photo_dir: Path, port: int, url: str, monitor: Monitor | None = None, *,
+          trail=None, live: bool = True) -> Gallery:
     photo_dir.mkdir(parents=True, exist_ok=True)
     stopping = threading.Event()
-    handler = type("Handler", (_Handler,), {"url": url, "monitor": monitor, "stopping": stopping})
+    handler = type("Handler", (_Handler,), {"url": url, "monitor": monitor, "stopping": stopping,
+                                            "trail": trail, "live": live})
     server = Gallery(("0.0.0.0", port), partial(handler, directory=str(photo_dir)), stopping)
     threading.Thread(target=server.serve_forever, name="gallery", daemon=True).start()
     return server
