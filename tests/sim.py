@@ -35,6 +35,9 @@ class World:
     rotate_sign: int = 1
     rotate_rate: float = 40.0  # 度/秒
     brightness: int = 130
+    trip_on: str | None = None  # この動きをすると脚の保護が働く
+    neck_locked: bool = False  # 首が熱で休憩中
+    camera_dead: bool = False
 
     t: float = 0.0
     yaw: float = 0.0
@@ -45,6 +48,8 @@ class World:
     said: list[str] = field(default_factory=list)
     moves: list[str] = field(default_factory=list)
     faces_shown: list[str] = field(default_factory=list)
+    fresh_calls: list[int] = field(default_factory=list)
+    pending_trips: list[str] = field(default_factory=list)
 
     # ---- 時計 ----
     def clock(self) -> float:
@@ -59,11 +64,31 @@ class World:
         self.faces_shown.append(name)
 
     def look(self, p, y):
+        if self.neck_locked:
+            self.pitch = self.yaw = 0.0
+            return False
         self.pitch, self.yaw = p.value, y.value
         return True
 
+    def drain_overload_trips(self):
+        trips, self.pending_trips = self.pending_trips, []
+        return trips
+
+    def drain_rail_trips(self):
+        return []
+
     def run(self, seconds=None, steps=None):
         s = seconds or 0.0
+        if self.motion is not None and self.motion == self.trip_on:
+            self.pending_trips.append(f"overload during {self.motion}")
+            self._integrate(s / 2)  # 半分で止まる
+            self.motion = None
+            self.t += s
+            return
+        self._integrate(s)
+        self.t += s
+
+    def _integrate(self, s):
         if self.motion == "backward":
             self.dist += 0.5 * s
         elif self.motion == "forward":
@@ -72,7 +97,6 @@ class World:
             self.body += self.rotate_sign * self.rotate_rate * s
         elif self.motion == "rotate_left":
             self.body -= self.rotate_sign * self.rotate_rate * s
-        self.t += s
 
     def stop(self):
         self.motion = None
@@ -86,8 +110,11 @@ class World:
         raise AttributeError(name)
 
     # ---- FrameFeed の代わり ----
-    def fresh(self, *, after=None, timeout=3.0):
-        self.t += 0.05
+    def fresh(self, *, after=None, skip=0, timeout=3.0):
+        self.t += 0.05 * (1 + skip)
+        self.fresh_calls.append(skip)
+        if self.camera_dead:
+            return None
         rng = np.random.default_rng(int(self.t * 1000))
         return np.clip(rng.normal(self.brightness, 25, (48, 64, 3)), 0, 255).astype(np.uint8)
 
@@ -112,6 +139,6 @@ class World:
 
 def args(**over) -> argparse.Namespace:
     base = dict(min_people=1, max_back_steps=3, compose_timeout=25.0, smile_threshold=0.5, smile_timeout=2.0,
-                shutter_window=0.3, max_retakes=1, barker_interval=0.0, rearm_seconds=45.0, stamp=False)
+                shutter_window=0.3, max_retakes=1, barker_interval=0.0, rearm_seconds=45.0, stamp=False, keep_hours=0.0)
     base.update(over)
     return argparse.Namespace(**base)

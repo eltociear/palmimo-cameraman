@@ -45,8 +45,15 @@ def stamp(frame, text: str):
     return out
 
 
+THUMB_WIDTH = 480
+
+
 def save(frame, photo_dir: Path) -> Path:
-    """重ならない名前で、書き終わってから見えるように保存する（ギャラリーが書きかけを配らない）。"""
+    """重ならない名前で、書き終わってから見えるように保存する（ギャラリーが書きかけを配らない）。
+
+    一覧用の小さいサムネイルも ``thumbs/`` に作る。スマホで一覧を開くたびに
+    何枚もの 5MP 写真を読み込ませないため。
+    """
     photo_dir.mkdir(parents=True, exist_ok=True)
     base = time.strftime("%Y%m%d-%H%M%S")
     path = photo_dir / f"{base}.jpg"
@@ -54,13 +61,40 @@ def save(frame, photo_dir: Path) -> Path:
     while path.exists():
         path = photo_dir / f"{base}-{n}.jpg"
         n += 1
-    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    _write_jpeg(_small(frame, THUMB_WIDTH), thumb_path(path), 80)  # 先にサムネイル。一覧に出た時点で必ずある
+    _write_jpeg(frame, path, 92)
+    return path
+
+
+def thumb_path(photo: Path) -> Path:
+    return photo.parent / "thumbs" / photo.name
+
+
+def purge(photo_dir: Path, keep_hours: float) -> int:
+    """keep_hours より古い写真（とサムネイル）を消す。0 なら何もしない。消した枚数を返す。"""
+    if keep_hours <= 0:
+        return 0
+    limit = time.time() - keep_hours * 3600
+    removed = 0
+    for p in photo_dir.glob("*.jpg"):
+        try:
+            if p.stat().st_mtime < limit:
+                p.unlink()
+                thumb_path(p).unlink(missing_ok=True)
+                removed += 1
+        except FileNotFoundError:
+            pass
+    return removed
+
+
+def _write_jpeg(frame, path: Path, quality: int) -> None:
+    ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise RuntimeError("JPEG にできなかった")
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
     tmp.write_bytes(data.tobytes())
     os.replace(tmp, path)
-    return path
 
 
 def _small(frame, width: int = 640):

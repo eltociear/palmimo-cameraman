@@ -16,6 +16,7 @@ command = [
     "--max-retakes", "{max_retakes}",
     "--barker-interval", "{barker_interval}",
     "--resolution", "{resolution}",
+    "--keep-hours", "{keep_hours}",
     "{stamp}",
 ]
 url = "http://{host}:{port}/"
@@ -87,3 +88,10 @@ type = "bool"
 default = true
 flag = "--stamp"
 description = "写真の右下に日付を入れる"
+
+[params.keep_hours]
+type = "int"
+default = 0
+min = 0
+max = 720
+description = "これより古い写真を自動で消す（時間）。0 で消さない。写真は同じ LAN の誰でも見られるので、イベントでは 12 など"

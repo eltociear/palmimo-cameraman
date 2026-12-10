@@ -51,3 +51,50 @@ def test_fresh_times_out_when_camera_is_silent():
     t = time.monotonic()
     assert feed.fresh(timeout=0.1) is None
     assert time.monotonic() - t < 1.0
+
+
+def test_skip_discards_frames_exposed_during_motion():
+    cam = FakeCamera()
+    feed = FrameFeed(cam)
+    feed.start()
+    try:
+        time.sleep(0.05)
+        moved_at = time.monotonic()
+        first = feed.fresh(after=moved_at)
+        second = feed.fresh(after=moved_at, skip=1)
+        assert second > first
+    finally:
+        feed.stop()
+
+
+def test_self_check_reports_fps_and_detection_time():
+    import numpy as np
+
+    import main
+    from status import Monitor
+    from vision import Group
+
+    class Cam(FakeCamera):
+        def start_drain(self):
+            def loop():
+                while not self.stop_event.is_set():
+                    for fn in self.consumers:
+                        fn(np.zeros((48, 64, 3), np.uint8), time.monotonic())
+                    time.sleep(0.05)
+            threading.Thread(target=loop, daemon=True).start()
+
+    class Finder:
+        def find(self, frame, expressions=False):
+            time.sleep(0.01)
+            return Group([])
+
+    cam = Cam()
+    feed = FrameFeed(cam)
+    feed.start()
+    monitor = Monitor()
+    try:
+        diag = main.self_check(feed, Finder(), monitor)
+    finally:
+        feed.stop()
+    assert 5 < diag["camera_fps"] < 30 and diag["frame"] == "64x48" and diag["detect_ms"] >= 10
+    assert monitor.snapshot()["diagnostics"] == diag

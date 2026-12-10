@@ -1,9 +1,12 @@
 """撮った写真を同じ LAN のスマホから見られるようにする、読み取り専用の小さな Web サーバー。
 
-* `/`            写真一覧。最新の 1 枚を大きく出し、新しい写真が来たら自動で足す（ページの再読み込みはしない）
-* `/photos.json` 写真の名前の一覧（新しい順）
-* `/qr.svg`      このページの URL の QR コード。1 人が開いて画面を見せれば、ほかの人も読み取れる
-* `/<名前>.jpg`  写真そのもの
+* `/`                 写真一覧。最新の 1 枚を大きく出し、新しい写真が来たら自動で足す（ページの再読み込みはしない）
+* `/photos.json`      写真の名前の一覧（新しい順）
+* `/status.json`      いま何をしているか、何人見えているか
+* `/live.mjpg`        「Palmimo の目」: 見ている映像に顔の枠を描いたもの（開いている間だけ配信）
+* `/qr.svg`           このページの URL の QR コード。1 人が開いて画面を見せれば、ほかの人も読み取れる
+* `/<名前>.jpg`       写真そのもの
+* `/thumbs/<名前>.jpg` 一覧用の小さい写真
 """
 
 from __future__ import annotations
@@ -11,13 +14,20 @@ from __future__ import annotations
 import html
 import io
 import json
+import re
 import socket
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import segno
+
+from status import Monitor
+
+PHOTO_NAME = re.compile(r"^/(thumbs/)?[0-9]{8}-[0-9]{6}(-[0-9]+)?\.jpg$")
+LIVE_FPS = 5
 
 PAGE = """<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
@@ -25,11 +35,17 @@ PAGE = """<!doctype html>
 <title>Palmimo カメラマン</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#faf7f0;color:#222;max-width:1100px;margin-inline:auto}
-header{display:flex;gap:16px;align-items:center;justify-content:space-between;margin-bottom:16px}
+header{display:flex;gap:16px;align-items:center;justify-content:space-between;margin-bottom:12px}
 h1{font-size:1.25rem;margin:0}
 header p{margin:4px 0 0;color:#666;font-size:.9rem}
 .qr{width:112px;height:112px;flex:none;background:#fff;border-radius:8px;padding:6px}
 .url{font-size:.8rem;color:#666;word-break:break-all}
+#bar{display:flex;gap:12px;align-items:center;background:#fff;border-radius:8px;padding:8px 12px;margin-bottom:12px;box-shadow:0 1px 3px #0002;font-size:.9rem}
+#state{font-weight:600}
+#bar button{margin-left:auto;border:1px solid #b5651d;background:#fff;color:#b5651d;border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}
+#live{display:none;margin-bottom:12px}
+#live img{width:100%;max-width:640px;border-radius:8px;background:#000}
+#live p{font-size:.8rem;color:#666;margin:4px 0 0}
 #hero img{width:100%;border-radius:10px;box-shadow:0 2px 8px #0003}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:14px}
 figure{margin:0;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px #0002}
@@ -44,13 +60,17 @@ a{color:#b5651d}
   <p class="url">__URL__</p></div>
   <img class="qr" src="qr.svg" alt="このページの QR コード">
 </header>
+<div id="bar"><span id="state">…</span><span id="people"></span><button id="eye" type="button">Palmimo の目を見る</button></div>
+<div id="live"><img id="liveimg" alt="Palmimo が見ている映像">
+<p>枠の色: 緑 = 笑顔、黄 = まだ、赤 = 目をつぶっている</p></div>
 <div id="hero"></div>
 <div class="grid" id="grid"></div>
 <script>
 let shown = "";
-function fig(name) {
+function fig(name, big) {
   const f = document.createElement("figure");
-  f.innerHTML = `<a href="${name}"><img src="${name}" loading="lazy" alt=""></a>` +
+  const src = big ? name : "thumbs/" + name;
+  f.innerHTML = `<a href="${name}"><img src="${src}" loading="lazy" alt=""></a>` +
     `<figcaption><span>${name.replace(".jpg", "")}</span><a href="${name}" download>保存</a></figcaption>`;
   return f;
 }
@@ -63,11 +83,25 @@ async function refresh() {
     const hero = document.getElementById("hero"), grid = document.getElementById("grid");
     hero.replaceChildren(); grid.replaceChildren();
     if (!names.length) { hero.innerHTML = '<p class="empty">まだ写真はありません。Palmimo の前に並んでみてください！</p>'; return; }
-    hero.appendChild(fig(names[0]));
-    names.slice(1).forEach(n => grid.appendChild(fig(n)));
+    hero.appendChild(fig(names[0], true));
+    names.slice(1).forEach(n => grid.appendChild(fig(n, false)));
   } catch (e) { /* ロボットが再起動中など。次の回で取り直す */ }
 }
-refresh(); setInterval(refresh, 3000);
+async function status() {
+  try {
+    const s = await (await fetch("status.json", {cache: "no-store"})).json();
+    document.getElementById("state").textContent = s.label + (s.detail ? "（" + s.detail + "）" : "");
+    document.getElementById("people").textContent = s.people_in_view ? `${s.people_in_view} 人見えています` : "";
+  } catch (e) { document.getElementById("state").textContent = "つながっていません"; }
+}
+document.getElementById("eye").onclick = () => {
+  const live = document.getElementById("live"), img = document.getElementById("liveimg"), btn = document.getElementById("eye");
+  const open = live.style.display !== "block";
+  live.style.display = open ? "block" : "none";
+  img.src = open ? "live.mjpg?" + Date.now() : "";  // 閉じたら配信も止める（ロボットの負担を減らす）
+  btn.textContent = open ? "閉じる" : "Palmimo の目を見る";
+};
+refresh(); status(); setInterval(refresh, 3000); setInterval(status, 1000);
 </script>
 </body></html>"""
 
@@ -91,6 +125,8 @@ def page_url(host: str, port: int) -> str:
 class _Handler(SimpleHTTPRequestHandler):
     url = ""
     qr_svg = b""
+    monitor: Monitor | None = None
+    stopping: threading.Event = threading.Event()
 
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -99,11 +135,17 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/photos.json":
             names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), reverse=True)]
             return self._send(json.dumps(names).encode(), "application/json")
+        if path == "/status.json":
+            data = self.monitor.snapshot() if self.monitor else {}
+            return self._send(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
         if path == "/qr.svg":
             return self._send(self.qr_svg, "image/svg+xml")
-        if not path.lower().endswith(".jpg") or "/" in path[1:]:
+        if path == "/live.mjpg":
+            return self._live()
+        if not PHOTO_NAME.match(path):
             self.send_error(404)
             return None
+        self.path = path
         return super().do_GET()
 
     def _send(self, body: bytes, ctype: str) -> None:
@@ -114,6 +156,34 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _live(self) -> None:
+        """見ている間だけ、最大 LIVE_FPS 枚/秒で配る。新しいフレームが無ければ送らない。"""
+        if self.monitor is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        last, sent_at = -1.0, 0.0
+        try:
+            self.wfile.write(b"--frame\r\n")
+            while not self.stopping.is_set():
+                seen = self.monitor.seen_at()
+                # ブラウザ（Chrome）は次の 1 枚が届き始めるまで前の 1 枚を描かない。
+                # Palmimo が止まっていて同じフレームのままでも、1 秒ごとに送り直して見えるようにする
+                if seen != last or time.monotonic() - sent_at >= 1.0:
+                    jpeg = self.monitor.live_jpeg()
+                    if jpeg:
+                        self.wfile.write(b"Content-Type: image/jpeg\r\nContent-Length: " + str(len(jpeg)).encode()
+                                         + b"\r\n\r\n" + jpeg + b"\r\n--frame\r\n")
+                        self.wfile.flush()
+                        sent_at = time.monotonic()
+                    last = seen
+                time.sleep(1 / LIVE_FPS)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 見ていた人がページを閉じた
+
     def list_directory(self, path):  # ディレクトリ一覧は出さない
         self.send_error(404)
         return None
@@ -122,12 +192,25 @@ class _Handler(SimpleHTTPRequestHandler):
         pass
 
 
-def serve(photo_dir: Path, port: int, url: str) -> ThreadingHTTPServer:
+class Gallery(ThreadingHTTPServer):
+    daemon_threads = True  # 配信中の接続があっても止められるように
+
+    def __init__(self, addr, handler, stopping: threading.Event):
+        super().__init__(addr, handler)
+        self._stopping = stopping
+
+    def shutdown(self) -> None:
+        self._stopping.set()
+        super().shutdown()
+        self.server_close()
+
+
+def serve(photo_dir: Path, port: int, url: str, monitor: Monitor | None = None) -> Gallery:
     photo_dir.mkdir(parents=True, exist_ok=True)
     buf = io.BytesIO()
     segno.make(url, error="m").save(buf, kind="svg", scale=4, border=1)  # 単体の .svg として配る（xmlns 付き）
-    qr = buf.getvalue()
-    handler = type("Handler", (_Handler,), {"url": url, "qr_svg": qr})
-    server = ThreadingHTTPServer(("0.0.0.0", port), partial(handler, directory=str(photo_dir)))
+    stopping = threading.Event()
+    handler = type("Handler", (_Handler,), {"url": url, "qr_svg": buf.getvalue(), "monitor": monitor, "stopping": stopping})
+    server = Gallery(("0.0.0.0", port), partial(handler, directory=str(photo_dir)), stopping)
     threading.Thread(target=server.serve_forever, name="gallery", daemon=True).start()
     return server

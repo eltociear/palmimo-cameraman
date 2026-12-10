@@ -4,6 +4,11 @@
   * 「視野の角度」は、ロボットが最初に向いていた方向を 0 として、右が +、下が + の度。
   * 首のコマンド値 (yaw, pitch) と視野の向きの対応は、実機ごとに Calibration の符号で決まる。
   * 体の向き (body) も同じ「右が +」で数え、帰るときに元へ戻す。
+
+安全の約束:
+  * 脚の過負荷・電圧低下で SDK が動きを止めたら、その回はもう歩かない（何かに引っかかっている）。
+  * 後ろに下がった回数は、元に戻れなかったときも覚えておき、合計が上限を超えないようにする。
+  * 1 回分の撮影で予期しないエラーが起きても、その回だけあきらめて次を待つ。
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from pathlib import Path
 
 import photo
 from calibration import Calibration, fov_from_shift, sign_from_shift
+from status import Monitor
 from vision import Group
 
 logger = logging.getLogger("cameraman")
@@ -32,6 +38,8 @@ STEP_SECONDS = 1.0  # 1 回に下がる／進む時間
 AIM_GAIN = 0.7  # ずれの何割を 1 回で直すか（行き過ぎ防止）
 TRIGGER_SECONDS = 1.5  # これだけ続けて人が映ったら撮影を始める
 LEAVE_SECONDS = 2.0  # これだけ続けて人がいなくなったら次の組を待つ
+CALIB_TURN_SECONDS = 0.4  # キャリブレーションで体を回す時間（正面の人が画面から出ない程度）
+MAX_FAILURES = 3  # 続けてこれだけ失敗したらアプリを止める
 
 COUNTDOWN = [("さん", "SURPRISED"), ("にー", "IDEA"), ("いち", "LAUGH")]
 BARKER_LINES = [
@@ -64,7 +72,8 @@ class Shot:
 
 
 class Cameraman:
-    def __init__(self, robot, feed, finder, photo_dir: Path, args, cal: Calibration | None = None, clock=time.monotonic):
+    def __init__(self, robot, feed, finder, photo_dir: Path, args, cal: Calibration | None = None,
+                 clock=time.monotonic, monitor: Monitor | None = None):
         self.robot = robot
         self.feed = feed
         self.finder = finder
@@ -72,14 +81,20 @@ class Cameraman:
         self.args = args
         self.cal = cal or Calibration()
         self.clock = clock
+        self.monitor = monitor or Monitor(args.smile_threshold)
 
         self.yaw = 0.0  # 首のコマンド値（度）
         self.pitch = 0.0
         self.body = 0.0  # 体の向き（視野の角度で、右が +）
-        self.backs = 0  # 下がった回数。撮影後に同じだけ前に戻る
+        self.backs = 0  # 下がった回数。撮影後に同じだけ前に戻る（戻れなければ覚えておく）
         self.expected = 0  # 見渡して数えた人数
+        self.legs_ok = True  # 脚の保護が働いたら、その回はもう歩かない
+        self.neck_ok = True  # 首が熱で休憩中なら、向きは体で合わせる
         self._moved_at = 0.0  # 最後に体や首を動かし終えた時刻
+        self._looked_at = 0.0  # 最後にフレームを見た時刻
+        self._no_frame = 0
         self._barker_i = 0
+        self._last_group = Group([])
 
     # ---- 体の基本動作 ----------------------------------------------------
 
@@ -92,16 +107,41 @@ class Cameraman:
     def face(self, name: str) -> None:
         self.robot.set_expression(name)
 
-    def settle(self, seconds: float = 0.4) -> None:
-        """今の動き（待機姿勢なら首の移動だけ）を少し進める。"""
+    def state(self, name: str, detail: str = "") -> None:
+        self.monitor.set_state(name, detail)
+
+    def pause(self, seconds: float = 0.3) -> None:
+        """その場で待つ（待機姿勢を保ったまま、制御は回し続ける）。"""
         self.robot.run(seconds=seconds)
+
+    def _moved(self) -> None:
         self._moved_at = self.clock()
 
-    def walk(self, motion: str, seconds: float = STEP_SECONDS) -> None:
+    def walk(self, motion: str, seconds: float = STEP_SECONDS) -> bool:
+        """脚の動きを seconds 秒。SDK の保護で止まったら False を返し、以後この回は歩かない。"""
+        if not self.legs_ok and motion in ("backward", "forward", "rotate_left", "rotate_right"):
+            return False
         getattr(self.robot, motion)()
         self.robot.run(seconds=seconds)
         self.robot.stop()
-        self.settle(0.6)  # 待機姿勢に戻りきるまで
+        self.robot.run(seconds=0.6)  # 待機姿勢に戻りきるまで
+        self._moved()
+        trips = self._drain_trips()
+        if trips:
+            logger.warning("脚の保護が働いた（%s 中）: %s", motion, trips)
+            self.legs_ok = False
+            self.face("SURPRISED")
+            self.say("あっ、足に負担がかかったみたいです。ここからは動かずに撮りますね")
+            return False
+        return True
+
+    def _drain_trips(self) -> list:
+        trips = []
+        for name in ("drain_overload_trips", "drain_rail_trips"):
+            fn = getattr(self.robot, name, None)
+            if fn is not None:
+                trips += list(fn())
+        return trips
 
     # 視野の向き（度）と首のコマンド値の換算
     @property
@@ -112,42 +152,67 @@ class Cameraman:
     def neck_v(self) -> float:
         return self.cal.pitch_sign * self.pitch
 
-    def point(self, h: float | None = None, v: float | None = None) -> None:
-        """首を、視野の向き (h: 右が +, v: 下が +) へ向ける。範囲外は端で止める。"""
+    def point(self, h: float | None = None, v: float | None = None) -> bool:
+        """首を、視野の向き (h: 右が +, v: 下が +) へ向ける。範囲外は端で止める。
+
+        首が熱で休憩中なら False（首は SDK が真ん中に戻している）。
+        """
         if h is not None:
             self.yaw = max(-YAW_LIMIT_DEG, min(YAW_LIMIT_DEG, self.cal.yaw_sign * h))
         if v is not None:
             self.pitch = max(-PITCH_UP_LIMIT_DEG, min(PITCH_DOWN_LIMIT_DEG, self.cal.pitch_sign * v))
         from palmimo_sdk import NeckPitchDegrees, NeckYawDegrees
 
-        if not self.robot.look(NeckPitchDegrees(self.pitch), NeckYawDegrees(self.yaw)):
-            logger.warning("首が熱で休憩中なので向きを変えられない")
-        self.settle(0.5)
+        ok = self.robot.look(NeckPitchDegrees(self.pitch), NeckYawDegrees(self.yaw))
+        if not ok:
+            self.yaw = self.pitch = 0.0  # 休憩中は SDK が首を真ん中に固定する
+            if self.neck_ok:
+                logger.warning("首が熱で休憩中。向きは体で合わせる")
+                self.say("首がちょっと熱いので、休ませながら撮りますね", wait=False)
+            self.neck_ok = False
+        self.robot.run(seconds=0.5)
+        self._moved()
+        return ok
 
     def turn(self, deg: float) -> float:
         """体ごと視野を deg 度（右が +）回す。実際に回ったと見込む角度を返す。"""
-        if abs(deg) < 2.0:
+        if abs(deg) < 2.0 or not self.legs_ok:
             return 0.0
         seconds = min(2.0, max(0.3, abs(deg) / self.cal.rotate_deg_per_s))
         rightward = (deg > 0) == (self.cal.rotate_sign > 0)
         self.walk("rotate_right" if rightward else "rotate_left", seconds)
         moved = (1 if deg > 0 else -1) * seconds * self.cal.rotate_deg_per_s
-        self.body += moved
+        self.body += moved  # 保護で途中で止まっても、回り始めてはいるので見込みで数える
         return moved
 
     def snap(self):
-        """首や体を動かし終えた後に届いたフレーム。"""
-        return self.feed.fresh(after=self._moved_at)
+        """首や体を動かし終えた後に届いたフレーム。動いた直後なら 1 枚読み捨てる（ブレ防止）。"""
+        skip = 1 if self._moved_at > self._looked_at else 0
+        frame = self.feed.fresh(after=self._moved_at, skip=skip)
+        self._looked_at = self.clock()
+        if frame is None:
+            self._no_frame += 1
+            if self._no_frame == 3:
+                logger.error("カメラからフレームが届かない")
+                self.face("SAD")
+                self.say("あれ、カメラが映らないみたいです", wait=False)
+        else:
+            self._no_frame = 0
+        return frame
 
     def look(self, *, expressions: bool = False) -> tuple[Group, object]:
         frame = self.snap()
         if frame is None:
             return Group([]), None
-        return self.finder.find(frame, expressions=expressions), frame
+        group = self.finder.find(frame, expressions=expressions)
+        self.monitor.observe(frame, group)
+        return group, frame
 
     # ---- 1. 待機と呼び込み ------------------------------------------------
 
-    def wait_for_people(self) -> None:
+    def wait_for_people(self) -> Group:
+        """min_people 人以上が TRIGGER_SECONDS 映り続けるまで待つ。最後に見えた顔を返す。"""
+        self.state("waiting")
         self.face("SMILE")
         since = None
         idle_from = self.clock()
@@ -157,20 +222,22 @@ class Cameraman:
             if len(group) >= self.args.min_people:
                 since = since if since is not None else now
                 if now - since >= TRIGGER_SECONDS:
-                    return
+                    return group
                 idle_from = now
             else:
                 since = None
                 if self.args.barker_interval and now - idle_from >= self.args.barker_interval:
                     self.bark()
+                    self.state("waiting")
                     idle_from = self.clock()
-            self.settle(0.3)
+            self.pause(0.3)
 
     def bark(self) -> None:
         """誰もいないときの呼び込み。見回して、声をかけて、手を振る。"""
+        self.state("barking")
         self.face("HAPPY")
         for h in (-15.0, 15.0, 0.0):
-            self.point(h, 0.0)
+            self.point(h, None)
         self.say(BARKER_LINES[self._barker_i % len(BARKER_LINES)], wait=False)
         self._barker_i += 1
         self.walk("wave", 2.5)
@@ -178,6 +245,7 @@ class Cameraman:
 
     def wait_until_gone(self) -> None:
         """撮った組がいなくなるまで待つ（同じ組を延々と撮らないため）。"""
+        self.state("waiting", "次の方を待っています")
         start = self.clock()
         gone_since = None
         while True:
@@ -193,7 +261,7 @@ class Cameraman:
                     self.face("HAPPY")
                     self.say("もう一枚撮りますか？ そのままいてくれたら、また撮りますよ！")
                     return
-            self.settle(0.5)
+            self.pause(0.5)
 
     # ---- 2. 構図合わせ -----------------------------------------------------
 
@@ -203,12 +271,13 @@ class Cameraman:
         画面の端で見切れた顔は検出されないので、1 か所から見ただけでは全員かどうか
         分からない。3 方向から見て、(人数, 左端, 右端) を体の正面を 0 とした視野の角度で返す。
         人数は、方向ごとに見えた顔を角度で突き合わせ、同じ人を 1 回だけ数えたもの。
-        誰もいなければ None。
+        首が休憩中なら、正面だけで数える。誰もいなければ None。
         """
+        self.state("surveying")
         self.face("THINKING")
         seen: list[tuple[float, float]] = []  # (顔の左端, 右端) の角度
         hfov = self.cal.hfov
-        for h in (-SURVEY_DEG, 0.0, SURVEY_DEG):
+        for h in (-SURVEY_DEG, 0.0, SURVEY_DEG) if self.neck_ok else (0.0,):
             self.point(h, None)
             group, _ = self.look()
             for f in group.faces:
@@ -220,10 +289,22 @@ class Cameraman:
         logger.info("見渡し: %d 人, 左右 %.1f°〜%.1f°", count, left, right)
         return count, left, right
 
-    def compose(self) -> bool:
+    def level(self, group: Group) -> None:
+        """見つけた顔の高さに首を合わせる（机の上から立っている人を見上げるときなど）。"""
+        if not group:
+            return
+        _, y0, _, y1 = group.box
+        err_y = (y0 + y1) / 2 - TARGET_CY
+        if abs(err_y) > 0.08:
+            self.point(None, self.neck_v + err_y * self.cal.vfov * AIM_GAIN)
+
+    def compose(self, trigger: Group | None = None) -> bool:
+        self.state("composing")
         self.face("HAPPY")
         self.say("写真撮りますよー！ 集まってくださーい！")
-        self.settle(2.0)  # 集まる時間
+        self.pause(2.0)  # 集まる時間
+        if trigger is not None:
+            self.level(trigger)
 
         # 見渡して、入りきるまで下がる
         usable = self.cal.hfov * (1 - 2 * MARGIN_X)
@@ -234,10 +315,10 @@ class Cameraman:
                 self.say("あれ、誰もいなくなっちゃった…")
                 return False
             self.expected, left, right = seen
-            if right - left <= usable or self.backs >= self.args.max_back_steps:
+            if right - left <= usable or not self.step_back():
                 break
-            self.step_back()
-        self.point((left + right) / 2, None)
+        self.state("composing", f"{self.expected} 人")
+        self.aim_at((left + right) / 2, None)
         self.say(f"{self.expected}人ですね！" if self.expected > 1 else "おひとりですね！", wait=False)
         self.check_light()
 
@@ -253,7 +334,7 @@ class Cameraman:
                     self.face("SAD")
                     self.say("あれ、誰もいなくなっちゃった…")
                     return False
-                self.settle(0.3)
+                self.pause(0.3)
                 continue
             misses = 0
             x0, y0, x1, y1 = group.box
@@ -262,25 +343,25 @@ class Cameraman:
             # 入りきらない（または見渡したときより少ない = 誰か見切れている）→ 下がる。下がれないなら寄ってもらう
             if width > 1 - 2 * MARGIN_X or len(group) < self.expected:
                 good = 0
-                if self.backs < self.args.max_back_steps:
-                    self.step_back()
-                elif squeeze_asks < 2:
+                if self.step_back():
+                    continue
+                if squeeze_asks < 2:
                     self.face("SURPRISED")
                     self.say("これ以上下がれません！ ぎゅっと寄ってください！")
                     squeeze_asks += 1
-                    self.settle(1.5)
-                else:
-                    self.expected = len(group)  # 詰めてもらっても入らない。今見えている人で撮る
-                    if width > 1 - 2 * MARGIN_X:
-                        return True
+                    self.pause(1.5)
+                    continue
+                self.expected = len(group)  # 詰めてもらっても入らない。今見えている人で撮る
+                if width > 1 - 2 * MARGIN_X:
+                    return True
                 continue
 
             # 小さく写りすぎ → 前に出る（下がった分まで）
-            if width < 0.25 and self.backs > 0:
+            if width < 0.25 and self.backs > 0 and self.legs_ok:
                 good = 0
                 self.say("ちょっと近づきますね", wait=False)
-                self.walk("forward")
-                self.backs -= 1
+                if self.walk("forward"):
+                    self.backs -= 1
                 continue
 
             # 離れて立っている人がいたら声をかける
@@ -290,30 +371,43 @@ class Cameraman:
                     self.say(advice, wait=False)
                     last_nag = self.clock()
 
-            # 首で真ん中に合わせる
+            # 真ん中に合わせる
             err_x = (x0 + x1) / 2 - 0.5
             err_y = (y0 + y1) / 2 - TARGET_CY
             inside = x0 >= MARGIN_X and x1 <= 1 - MARGIN_X and y0 >= MARGIN_TOP
-            if abs(err_x) < 0.06 and abs(err_y) < 0.08 and inside:
+            if abs(err_x) < 0.06 and (abs(err_y) < 0.08 or not self.neck_ok) and inside:
                 good += 1
                 if good >= 2:
                     return True
-                self.settle(0.3)
+                self.pause(0.3)
                 continue
             good = 0
-            want_h = self.neck_h + err_x * self.cal.hfov * AIM_GAIN
-            want_v = self.neck_v + err_y * self.cal.vfov * AIM_GAIN
-            if abs(want_h) > YAW_LIMIT_DEG:
-                want_h -= self.turn(want_h)  # 首が回りきるなら体ごと向きを変え、首は真ん中寄りに戻す
-            self.point(want_h, want_v)
+            before = (self.yaw, self.pitch, self.body)
+            self.aim_at(self.neck_h + err_x * self.cal.hfov * AIM_GAIN,
+                        self.neck_v + err_y * self.cal.vfov * AIM_GAIN)
+            if (self.yaw, self.pitch, self.body) == before:
+                return True  # 首も体もこれ以上動かせない。今の構図で撮る
 
         return True  # 時間切れ。今の構図で撮る
 
-    def step_back(self) -> None:
+    def aim_at(self, h: float, v: float | None) -> None:
+        """視野を h（と v）へ。首で届かない左右は体ごと回す。首が休憩中なら左右は体だけで合わせる。"""
+        if not self.neck_ok:
+            if abs(h - self.neck_h) > self.cal.hfov * 0.05:
+                self.turn(h - self.neck_h)
+            return
+        if abs(h) > YAW_LIMIT_DEG:
+            h -= self.turn(h)  # 首が回りきるなら体ごと向きを変え、首は真ん中寄りに戻す
+        self.point(h, v)
+
+    def step_back(self) -> bool:
+        """1 歩下がる。上限に達しているか、脚の保護が働いたら False。"""
+        if self.backs >= self.args.max_back_steps or not self.legs_ok:
+            return False
         self.face("THINKING")
         self.say("全員入らないので、ちょっと下がりますね")
-        self.walk("backward")
-        self.backs += 1
+        self.backs += 1  # 途中で止まっても下がり始めてはいるので、先に数える（上限を超えない側に倒す）
+        return self.walk("backward")
 
     @staticmethod
     def spacing_advice(group: Group) -> str | None:
@@ -343,6 +437,7 @@ class Cameraman:
     # ---- 3. 撮影 -----------------------------------------------------------
 
     def shoot(self) -> Shot | None:
+        self.state("shooting")
         best: tuple[float, Group, object] | None = None
         for attempt in range(self.args.max_retakes + 1):
             take = self._take(first=attempt == 0)
@@ -369,8 +464,10 @@ class Cameraman:
         if self.args.stamp:
             frame = photo.stamp(frame, time.strftime("Palmimo  %Y.%m.%d"))
         path = photo.save(frame, self.photo_dir)
+        photo.purge(self.photo_dir, getattr(self.args, "keep_hours", 0.0))
         logger.info("保存: %s（%d 人, 笑顔 %.2f, 目つぶり %d, 点数 %.1f）",
-                    path, len(group), group.mean_smile, group.closed_eyes, s)
+                    path.name, len(group), group.mean_smile, group.closed_eyes, s)
+        self.monitor.shot(path.name, len(group), group.mean_smile, group.closed_eyes)
         return Shot(path, group, s)
 
     def _take(self, *, first: bool) -> tuple[float, Group, object] | None:
@@ -384,12 +481,12 @@ class Cameraman:
         else:
             self.say("もう一回！")
 
-        # 全員が笑うのを待つ。急かしても止まらずに見続ける
+        # 全員が笑って目を開けるのを待つ。急かしても止まらずに見続ける
         deadline = self.clock() + self.args.smile_timeout
         nagged = False
+        group = Group([])
         while self.clock() < deadline:
             group, _ = self.look(expressions=True)
-            logger.info("笑顔: %s", [round(f.smile, 2) for f in group.faces])
             if (group and group.min_smile >= self.args.smile_threshold and group.closed_eyes == 0
                     and len(group) >= self.expected):
                 break
@@ -397,7 +494,8 @@ class Cameraman:
                 self.face("LAUGH")
                 self.say("もっと笑ってー！ にっこりー！", wait=False)
                 nagged = True
-            self.settle(0.05)
+            self.pause(0.05)
+        logger.info("笑顔: %s", [round(f.smile, 2) for f in group.faces])
 
         # 「チーズ」と言っている間も撮り続け、いちばん良い 1 枚を選ぶ
         self.face("HEART")
@@ -410,12 +508,13 @@ class Cameraman:
                 s = photo.score(group, frame, self.expected)
                 if best is None or s > best[0]:
                     best = (s, group, frame)
-            self.settle(0.05)
+            self.pause(0.05)
         return best
 
     # ---- 4. 片付け ---------------------------------------------------------
 
     def celebrate(self, shot: Shot) -> None:
+        self.state("celebrating")
         self.face("LOVE")
         n = len(shot.group)
         line = f"{n}人、ばっちり撮れました！" if n > 1 else "ばっちり撮れました！"
@@ -429,30 +528,61 @@ class Cameraman:
         self.point(0.0, 0.0)
         if abs(self.body) >= 2.0:
             self.turn(-self.body)
-        while self.backs > 0:
-            self.walk("forward")
+        while self.backs > 0 and self.legs_ok:
+            if not self.walk("forward"):
+                break
             self.backs -= 1
+        if self.backs > 0:
+            logger.warning("元の位置に %d 歩ぶん戻れていない（次の回はその分だけ下がれる回数が減る）", self.backs)
+
+    def session(self) -> None:
+        """1 組ぶん: 待つ → 構図 → 撮影 → 片付け → いなくなるのを待つ。"""
+        trigger = self.wait_for_people()
+        self.legs_ok = True  # 新しい回。前の回で引っかかっていても、もう一度だけ試す
+        self.neck_ok = True
+        shot = self.shoot() if self.compose(trigger) else None
+        if shot:
+            self.celebrate(shot)
+        else:
+            self.go_home()
+        self.face("SMILE")
+        self.say("次の方どうぞー！", wait=False)
+        self.wait_until_gone()
 
     def loop(self) -> None:
+        failures = 0
         while True:
-            self.wait_for_people()
-            shot = self.shoot() if self.compose() else None
-            if shot:
-                self.celebrate(shot)
-            else:
-                self.go_home()
-            self.face("SMILE")
-            self.say("次の方どうぞー！", wait=False)
-            self.wait_until_gone()
+            try:
+                self.session()
+                failures = 0
+            except Exception:
+                failures += 1
+                logger.exception("撮影の途中でエラー（%d 回目）", failures)
+                if failures >= MAX_FAILURES:
+                    raise
+                self.recover()
+
+    def recover(self) -> None:
+        """エラーのあと、できる範囲で元の姿勢に戻す。ここで失敗しても次の回に進む。"""
+        self.state("error")
+        try:
+            self.robot.stop()
+            self.face("SAD")
+            self.say("ちょっと調子が悪いので、やり直しますね")
+            self.go_home()
+        except Exception:
+            logger.exception("立て直しにも失敗")
 
     # ---- キャリブレーション --------------------------------------------------
 
     def calibrate(self) -> Calibration:
         """正面に立った 1 人の顔を手がかりに、画角と首・体の回る向きを測る。"""
+        self.state("calibrating")
         self.face("THINKING")
         self.say("キャリブレーションをします。おひとりだけ、正面に立ってください")
         self.point(0.0, 0.0)
         self.wait_for_people()
+        self.state("calibrating")
 
         def where() -> tuple[float, float]:
             xs, ys = [], []
@@ -473,6 +603,8 @@ class Cameraman:
         except BaseException:
             self.cal = before
             raise
+        finally:
+            self.point(0.0, 0.0)
         self.cal = cal
         logger.info("キャリブレーション結果: %s", cal)
         self.face("HAPPY")
@@ -501,18 +633,6 @@ class Cameraman:
         cal.pitch_sign = sign_from_shift(*pitch_runs[0])
         cal.vfov = statistics.mean(fov_from_shift(d, s) for d, s in pitch_runs)
 
-        # 体の回転: rotate_right で何度、どちらへ回るか
-        x0, _ = where()
-        self.walk("rotate_right", 0.8)
-        x1, _ = where()
-        shift = x1 - x0
-        if abs(shift) >= 0.02:
-            cal.rotate_sign = 1 if shift < 0 else -1
-            cal.rotate_deg_per_s = abs(shift) * cal.hfov / 0.8
-        else:
-            logger.warning("体を回しても顔が動かなかったので、回転は推測値のままにします")
-        self.walk("rotate_left", 0.8)
-
         problems = []
         if not 30 <= cal.hfov <= 130:
             problems.append(f"横の画角 {cal.hfov:.0f}°")
@@ -520,4 +640,29 @@ class Cameraman:
             problems.append(f"縦の画角 {cal.vfov:.0f}°")
         if problems:
             raise RuntimeError("測った値がおかしいので保存しません: " + "、".join(problems))
+
+        self._measure_rotation(cal, where)
         return cal
+
+    def _measure_rotation(self, cal: Calibration, where) -> None:
+        """体の回転: rotate_right で何度、どちらへ回るか。測れなくても推測値のまま続ける。"""
+        x0, _ = where()
+        turned = self.walk("rotate_right", CALIB_TURN_SECONDS)
+        try:
+            if not turned:
+                logger.warning("体を回せなかったので、回転は推測値のままにします")
+                return
+            try:
+                x1, _ = where()
+            except RuntimeError:
+                logger.warning("体を回したら顔が画面から出たので、回転は推測値のままにします")
+                return
+            shift = x1 - x0
+            if abs(shift) < 0.02:
+                logger.warning("体を回しても顔が動かなかったので、回転は推測値のままにします")
+                return
+            cal.rotate_sign = 1 if shift < 0 else -1
+            cal.rotate_deg_per_s = abs(shift) * cal.hfov / CALIB_TURN_SECONDS
+        finally:
+            if turned:
+                self.walk("rotate_left", CALIB_TURN_SECONDS)  # 必ず元の向きへ

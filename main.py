@@ -13,12 +13,15 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import time
 from pathlib import Path
 
 from calibration import Calibration
 from cameraman import Cameraman
 from feed import FrameFeed
 from gallery import page_url, serve
+from photo import purge
+from status import Monitor
 
 logger = logging.getLogger("cameraman")
 
@@ -58,10 +61,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--barker-interval", type=float, default=40.0, help="誰もいないときに呼び込む間隔（秒、0 で呼び込まない）")
     p.add_argument("--rearm-seconds", type=float, default=45.0, help="撮った組が残っていても、これだけ経てば次を撮る")
     p.add_argument("--stamp", action="store_true", help="写真の右下に日付を入れる")
+    p.add_argument("--keep-hours", type=float, default=0.0, help="これより古い写真を消す（時間、0 で消さない）")
     p.add_argument("--resolution", choices=["full", "half"], default="full")
     p.add_argument("--data-dir", type=Path, default=None, help="写真とキャリブレーションの保存先")
     p.add_argument("--local", action="store_true", help="PC の Web カメラで動作確認（ロボットなし）")
     return p.parse_args(argv)
+
+
+def self_check(feed: FrameFeed, finder, monitor: Monitor) -> dict:
+    """起動時に、カメラの速さと顔検出にかかる時間を測ってログに出す（会場で重さを判断するため）。"""
+    fps = feed.measure_fps(2.0)
+    frame = feed.fresh(timeout=3.0)
+    diag: dict = {"camera_fps": round(fps, 1)}
+    if frame is None:
+        logger.error("自己診断: カメラからフレームが届きません")
+    else:
+        diag["frame"] = f"{frame.shape[1]}x{frame.shape[0]}"
+        t = time.perf_counter()
+        finder.find(frame, expressions=True)
+        diag["detect_ms"] = round((time.perf_counter() - t) * 1000)
+    monitor.diagnostics = diag
+    logger.info("自己診断: %s", diag)
+    if fps < 2.0 or diag.get("detect_ms", 0) > 500:
+        logger.warning("自己診断: 重めです。動きがもたつくなら resolution を half にしてください")
+    return diag
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -74,10 +97,14 @@ def main(argv: list[str] | None = None) -> None:
     cal_path = data_dir / ("calibration-local.json" if args.local else "calibration.json")
     cal = Calibration.load(cal_path)
 
+    monitor = Monitor(args.smile_threshold)
     server = None
     if args.mode == "run":
+        removed = purge(photo_dir, args.keep_hours)
+        if removed:
+            logger.info("%d 時間より古い写真を %d 枚消しました", args.keep_hours, removed)
         url = page_url(args.host, args.port)
-        server = serve(photo_dir, args.port, url)
+        server = serve(photo_dir, args.port, url, monitor)
         logger.info("ギャラリー: %s  （写真の保存先: %s）", url, photo_dir)
     else:
         args.barker_interval = 0  # 測っている間は呼び込まない
@@ -93,7 +120,8 @@ def main(argv: list[str] | None = None) -> None:
         try:
             robot.connect()
             feed.start()
-            man = Cameraman(robot, feed, finder, photo_dir, args, cal)
+            self_check(feed, finder, monitor)
+            man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor)
             if args.mode == "calibrate":
                 try:
                     man.calibrate().save(cal_path)
