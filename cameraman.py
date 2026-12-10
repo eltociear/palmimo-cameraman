@@ -168,6 +168,7 @@ class Cameraman:
         self._speech = None  # 最後に頼んだセリフ
         self._speech_failed = False
         self._reviewed: set[str] = set()  # この組にもう言った講評
+        self._pose_job = None  # 構図合わせ中に頼んだ、AI のポーズの提案
         self.director = director
         self._last_seen = None  # (frame, group)
         self.trail = trail
@@ -506,6 +507,7 @@ class Cameraman:
         self.state("composing", f"{self.expected} 人")
         self.aim_at((left + right) / 2, None)
         self.chat(L.counted(self.expected))
+        self._pose_job = self._ai_start("start_pose", self.snap(), self.expected)  # 構図を直している間に AI が考える
         self.check_light()
 
         deadline = self.clock() + self.args.compose_timeout
@@ -740,13 +742,29 @@ class Cameraman:
         self.say(L.done(n, shot.group.mean_smile >= 0.7))
         self.walk("clap", 3.0)
 
-    def review(self, shot: Shot) -> Review:
-        """撮った写真の講評を言う。AI があれば AI、なければ写真の数値から。次のポーズの提案も返す。"""
+    def _ai_start(self, what: str, frame, people: int):
+        """AI に考え始めてもらう（待たない）。AI が無い・フレームが無いときは None。"""
+        if self.director is None or not self.director.enabled or frame is None:
+            return None
+        return getattr(self.director, what)(frame, people)
+
+    def _ai_wait(self, job):
+        """AI の答えを待つ。待っている間もロボットの制御は回し続ける（表情・首の保護・姿勢）。"""
+        if job is None:
+            return None
+        while not job.done():
+            self.pause(0.2)
+        return job.take()
+
+    def review(self, shot: Shot, job=None) -> Review:
+        """撮った写真の講評を言う。AI があれば AI、なければ写真の数値から。次のポーズの提案も返す。
+
+        job は先に頼んでおいた AI の講評（拍手している間に考えてもらう）。
+        """
         g = shot.group
-        review = None
-        if self.director is not None and self.director.enabled and shot.frame is not None:
+        if job is not None and not job.done():
             self.face("THINKING")
-            review = self.director.review(shot.frame, len(g))
+        review = self._ai_wait(job)
         if review is None:
             cx = statistics.mean(f.cx for f in g.faces) - 0.5 if g.faces else 0.5
             bright = photo.brightness(shot.frame) if shot.frame is not None else 128.0
@@ -759,14 +777,14 @@ class Cameraman:
 
     def suggest_pose(self) -> None:
         """撮る前に、AI に「撮りたいイメージ」に近づくポーズを 1 つ考えてもらって頼む（AI があるときだけ）。"""
-        if self.director is None or not self.director.enabled:
+        job = self._pose_job or self._ai_start("start_pose", self.snap(), self.expected)
+        self._pose_job = None
+        if job is None:
             return
-        frame = self.snap()
-        if frame is None:
-            return
-        self.face("THINKING")
-        self.chat(L.THINK_POSE)
-        advice = self.director.pose(frame, self.expected)
+        if not job.done():
+            self.face("THINKING")
+            self.chat(L.THINK_POSE)
+        advice = self._ai_wait(job)
         if advice:
             self.face("IDEA")
             self.say(advice)
@@ -781,8 +799,9 @@ class Cameraman:
         if not shot:
             return []
         shots = [shot]
+        job = self._ai_start("start_review", shot.frame, len(shot.group))  # 拍手している間に AI が講評を考える
         self.celebrate(shot)
-        review = self.review(shot)
+        review = self.review(shot, job)
         for k in range(1, max(1, getattr(self.args, "shots", 1))):
             pose = review.next_pose or L.POSES[(k - 1) % len(L.POSES)]
             if len(self.look()[0]) < self.args.min_people:
@@ -791,9 +810,10 @@ class Cameraman:
             if not extra:
                 break
             shots.append(extra)
+            job = self._ai_start("start_review", extra.frame, len(extra.group))
             self.face("LOVE")
             self.walk("nod", 1.6)
-            review = self.review(extra)
+            review = self.review(extra, job)
         if len(shots) > 1:
             self.say(L.shots_done(len(shots)))
         return shots

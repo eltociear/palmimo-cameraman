@@ -174,3 +174,48 @@ def test_real_sdk_builds_the_request_and_parses_the_answer():
     body = seen["body"]
     assert body["fallbacks"] == "default" and body["output_config"]["effort"] == "low"
     assert "thinking" not in body and "temperature" not in body
+
+
+def test_robot_keeps_running_while_ai_thinks(tmp_path):
+    """AI の答えを待つ間も robot.run を回す（止まった顔・止まった制御にならない）。"""
+    client = FakeClient({"good_point": "いい感じだね", "next_pose": "つぎはピースして"}, delay=0.3)
+    d = Director("", client=client)
+    w = World([Person(0, smile=0.9)])
+    m = make(w, tmp_path, director=d)
+    assert m.compose()
+    shot = m.shoot()
+    job = d.start_review(shot.frame, 1)
+    runs = []
+    orig = w.run
+    w.run = lambda *a, **k: (runs.append(1), orig(*a, **k))[1]
+    review = m.review(shot, job)
+    assert review.good_point == "いい感じだね" and len(runs) > 0
+
+
+def test_ai_starts_thinking_early(tmp_path):
+    """ポーズは構図を直している間に、講評は拍手している間に、AI に頼み始める（人を待たせない）。"""
+    client = FakeClient({"advice": "みんなで手をふってみて"},
+                        {"good_point": "なかよしだね", "next_pose": "つぎはピースして"})
+    asked_at = []
+    orig = client.create
+    w = World([Person(-3, smile=0.9), Person(3, smile=0.9)])
+
+    def create(**kw):
+        asked_at.append(list(w.said))
+        return orig(**kw)
+
+    client.beta.messages.create = create
+    m = make(w, tmp_path, director=Director("", client=client), shots=1)
+    assert m.compose()
+    m.photo_session()
+    assert L.READY not in asked_at[0]  # ポーズの相談は「いくよー」より前（構図合わせ中）
+    assert not any("撮れたよ" in t for t in asked_at[1])  # 講評の相談はシャッターの直後（お祝いと拍手より前）
+    assert "みんなで手をふってみて" in w.said and "なかよしだね" in w.said
+
+
+def test_abandoned_ai_job_counts_once_and_late_answers_are_ignored():
+    d = Director("", client=FakeClient({"advice": "おそい"}, delay=0.3), timeout=0.05)
+    job = d.start_pose(FRAME, 1)
+    assert job.wait() is None and d.failures == 1
+    time.sleep(0.4)
+    assert job.take() is None and d.failures == 1

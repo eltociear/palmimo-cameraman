@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass
 
 import cv2
@@ -53,6 +54,7 @@ REVIEW_SCHEMA = {
     "additionalProperties": False,
 }
 
+DEFAULT_STYLE = "みんなが楽しそうな、自然な記念写真"
 MAX_CHARS = 40  # これより長い答えは読み上げが長すぎるので使わない
 
 
@@ -113,14 +115,14 @@ class Director:
     def enabled(self) -> bool:
         return self.client is not None and self.failures < 3
 
-    def _ask(self, prompt: str, frame, schema: dict) -> dict | None:
-        """画像 1 枚と質問を送り、JSON で受け取る。timeout 秒で返らなければ None（呼んだ側は待たない）。"""
+    def _start(self, prompt: str, frame, schema: dict, parse) -> "Job | None":
+        """画像 1 枚と質問を送り始める（待たない）。答えは Job.wait / Job.take で受け取る。"""
         if not self.enabled:
             return None
         import base64
 
         data = base64.standard_b64encode(to_jpeg(frame)).decode("ascii")
-        box: dict = {}
+        job = Job(self, parse)
 
         def call() -> None:
             try:
@@ -137,41 +139,80 @@ class Director:
                     ]}],
                 )
                 if response.stop_reason == "refusal":
-                    box["error"] = "refusal"
-                    return
-                text = next((b.text for b in response.content if b.type == "text"), "")
-                box["result"] = json.loads(text)
+                    job.error = "refusal"
+                else:
+                    text = next((b.text for b in response.content if b.type == "text"), "")
+                    job.answer = json.loads(text)
             except Exception as e:  # ネットワーク・キー・レート制限など。どれでも AI なしで続ける
-                box["error"] = repr(e)
+                job.error = repr(e)
+            finally:
+                job.finished.set()
 
-        t = threading.Thread(target=call, daemon=True, name="director")
-        t.start()
-        t.join(self.timeout)
-        if "result" in box:
+        threading.Thread(target=call, daemon=True, name="director").start()
+        return job
+
+    def _settle(self, ok: bool, reason: str = "") -> None:
+        if ok:
             self.failures = 0
-            return box["result"]
+            return
         self.failures += 1
-        reason = box.get("error", f"{self.timeout:.0f} 秒で返ってこない")
         logger.warning("AI の演出を使わずに続けます（%s）", reason)
         if self.failures >= 3:
             logger.error("AI の演出が 3 回続けて失敗したので、ここからは AI なしで撮ります。ANTHROPIC_API_KEY とネットを確かめてね")
-        return None
+
+    @staticmethod
+    def _prompt(people: int, ask: str, style: str) -> str:
+        return f"撮りたい写真のイメージ: {style or DEFAULT_STYLE}\n写っている人数: {people} 人\n{ask}"
+
+    def start_pose(self, frame, people: int) -> "Job | None":
+        """撮る直前に頼むポーズ（1 文）を考え始める。"""
+        return self._start(self._prompt(people, "このイメージに近づけるために、撮る直前にみんなへ頼むポーズを 1 つ決めてください。",
+                                        self.style), frame, POSE_SCHEMA, lambda got: _short(got.get("advice")))
+
+    def start_review(self, frame, people: int) -> "Job | None":
+        """撮った写真の講評を考え始める。"""
+        def parse(got):
+            good = _short(got.get("good_point"))
+            return Review(good, _short(got.get("next_pose"))) if good else None
+
+        return self._start(self._prompt(people, "いま撮った写真です。良かったところと、次の 1 枚で試すポーズを教えてください。",
+                                        self.style), frame, REVIEW_SCHEMA, parse)
 
     def pose(self, frame, people: int) -> str | None:
-        """撮る直前に頼むポーズ（1 文）。使えなければ None。"""
-        style = self.style or "みんなが楽しそうな、自然な記念写真"
-        got = self._ask(f"撮りたい写真のイメージ: {style}\n写っている人数: {people} 人\n"
-                        "このイメージに近づけるために、撮る直前にみんなへ頼むポーズを 1 つ決めてください。",
-                        frame, POSE_SCHEMA)
-        return _short(got.get("advice")) if got else None
+        job = self.start_pose(frame, people)
+        return job.wait() if job else None
 
     def review(self, frame, people: int) -> Review | None:
-        """撮った写真の講評。使えなければ None。"""
-        style = self.style or "みんなが楽しそうな、自然な記念写真"
-        got = self._ask(f"撮りたい写真のイメージ: {style}\n写っている人数: {people} 人\n"
-                        "いま撮った写真です。良かったところと、次の 1 枚で試すポーズを教えてください。",
-                        frame, REVIEW_SCHEMA)
-        if not got:
+        job = self.start_review(frame, people)
+        return job.wait() if job else None
+
+
+class Job:
+    """AI への 1 回の問い合わせ。ロボットを止めずに待てるよう、done() で様子を見て take() で受け取る。"""
+
+    def __init__(self, director: Director, parse) -> None:
+        self.director, self.parse = director, parse
+        self.started = time.monotonic()
+        self.finished = threading.Event()
+        self.answer: dict | None = None
+        self.error: str | None = None
+        self._taken = False
+
+    def done(self) -> bool:
+        return self.finished.is_set() or time.monotonic() - self.started >= self.director.timeout
+
+    def take(self):
+        """答え（使えなければ None）。まだ考え中なら打ち切る。1 回だけ数える。"""
+        if self._taken:
             return None
-        good = _short(got.get("good_point"))
-        return Review(good, _short(got.get("next_pose"))) if good else None
+        self._taken = True
+        if self.answer is not None:
+            value = self.parse(self.answer)
+            self.director._settle(True)
+            return value
+        self.director._settle(False, self.error or f"{self.director.timeout:.0f} 秒で返ってこない")
+        return None
+
+    def wait(self):
+        self.finished.wait(max(0.0, self.director.timeout - (time.monotonic() - self.started)))
+        return self.take()
