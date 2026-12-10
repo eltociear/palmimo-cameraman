@@ -634,8 +634,10 @@ class Cameraman:
         else:
             self.say(L.AGAIN)
 
-        # 全員が笑って目を開けるのを待つ。急かしても止まらずに見続ける
-        deadline = self.clock() + self.args.smile_timeout
+        # 全員が笑って目を開けるのを待つ。急かしても止まらずに見続ける。
+        # 表情モデルが使えない機械では待たない（笑顔度がいつも 0 なので、待っても時間切れになるだけ）
+        expressive = getattr(self.finder, "expressions_available", True)
+        deadline = self.clock() + (self.args.smile_timeout if expressive else 0.0)
         nagged = False
         group = Group([])
         while self.clock() < deadline:

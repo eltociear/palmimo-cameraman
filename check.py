@@ -63,6 +63,13 @@ def run_check(man) -> list[Item]:
         light = photo.brightness(frame)
         add("明るさ", light >= photo.DARK_LEVEL, f"平均 {light:.0f}/255" + ("" if light >= photo.DARK_LEVEL else "（暗い）"))
 
+    # 3.5 表情モデル（笑顔・目つぶり）
+    if getattr(man.finder, "expressions_available", True):
+        add("表情モデル", True, "笑顔・目つぶりを判定できる")
+    else:
+        add("表情モデル", False, "読み込めない（顔検出だけで撮る）。Palmimo で sudo apt install -y libegl1 libgles2 を実行してね: "
+            + str(getattr(man.finder, "expression_error", "")))
+
     # 4. 顔の検出（前に誰かいれば）
     man.say("だれか、わたしの前に立ってみて！")
     man.pause(1.0)

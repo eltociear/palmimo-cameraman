@@ -55,4 +55,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: uv run pytest -q
+      # libEGL が無い機械（このランナーも）: 表情モデル無しで、落ちずに動くこと
       - run: uv run python scripts/smoke_robot_env.py
+      # libEGL / libGLESv2 を入れた機械: 表情モデルまで本当に動くこと
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgles2
+      - run: uv run python scripts/smoke_robot_env.py --require-expressions

@@ -187,3 +187,33 @@ def test_main_runs_end_to_end_and_always_parks(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(main.time, "sleep", fake_sleep)
     main.main(["--mode", mode, "--port", "0", "--data-dir", str(tmp_path), "--max-back-steps", "1"])
     assert robot.parked >= 1  # どの終わり方でもトルクを抜く
+
+
+def test_without_the_expression_model_it_shoots_without_waiting_for_smiles(tmp_path):
+    """libEGL が無くて表情モデルを読み込めない機械でも、笑顔待ちで止まらずに撮る。"""
+    w = World([Person(0, smile=0.0)])
+    w.expressions_available = False
+    m = make(w, tmp_path, smile_timeout=30.0)
+    m.compose()
+    t0 = w.t
+    shot = m.shoot()
+    assert shot is not None and w.t - t0 < 15.0  # 30 秒待たない
+    m.monitor = Monitor()
+    by = {i.name: i for i in run_check(m)}
+    assert by["表情モデル"].ok is False and "libegl1" in by["表情モデル"].detail
+
+
+def test_face_finder_falls_back_when_the_landmarker_cannot_load(monkeypatch):
+    from mediapipe.tasks.python import vision as mp_vision
+
+    import vision
+
+    def broken(options):
+        raise OSError("libEGL.so.1: cannot open shared object file")
+
+    monkeypatch.setattr(mp_vision.FaceLandmarker, "create_from_options", staticmethod(broken))
+    f = vision.FaceFinder()
+    assert not f.expressions_available and "libEGL" in f.expression_error
+    g = f.find(np.full((480, 640, 3), 128, np.uint8), expressions=True)
+    assert len(g) == 0
+    f.close()

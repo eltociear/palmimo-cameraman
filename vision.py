@@ -10,12 +10,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 
 MODELS = Path(__file__).parent / "models"
+logger = logging.getLogger("cameraman")
 YUNET_PATH = MODELS / "face_detection_yunet_2023mar.onnx"
 LANDMARKER_PATH = MODELS / "face_landmarker.task"
 
@@ -98,10 +100,24 @@ class FaceFinder:
             min_face_presence_confidence=0.3,
             output_face_blendshapes=True,
         )
-        self._landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+        # 表情モデルは Linux（aarch64）では libEGL / libGLESv2 を読み込む。入っていない機械では
+        # 読み込めないので、そのときは顔検出だけで動く（笑顔は待たず、目つぶりでは撮り直さない）
+        self._landmarker = None
+        self.expression_error: str | None = None
+        try:
+            self._landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+        except (OSError, RuntimeError) as e:
+            self.expression_error = str(e)
+            logger.error("笑顔・目つぶりのモデルを読み込めませんでした（%s）。顔検出だけで撮ります。"
+                         "直すには Palmimo で: sudo apt install -y libegl1 libgles2", e)
+
+    @property
+    def expressions_available(self) -> bool:
+        return self._landmarker is not None
 
     def close(self) -> None:
-        self._landmarker.close()
+        if self._landmarker is not None:
+            self._landmarker.close()
 
     def find(self, frame, *, expressions: bool = False) -> Group:
         """顔を探す。``expressions=True`` なら笑顔度と目つぶり度も測る（顔ごとに少し重い）。"""
@@ -116,7 +132,8 @@ class FaceFinder:
         for d in [] if dets is None else dets:
             x, y, bw, bh = (float(v) for v in d[:4])
             x0, y0, x1, y1 = max(0.0, x / sw), max(0.0, y / sh), min(1.0, (x + bw) / sw), min(1.0, (y + bh) / sh)
-            smile, blink = self._expression(frame, x0, y0, x1, y1) if expressions else (0.0, 0.0)
+            smile, blink = (self._expression(frame, x0, y0, x1, y1) if expressions and self._landmarker is not None
+                            else (0.0, 0.0))
             faces.append(Face(x0, y0, x1, y1, smile, blink))
         return Group(sorted(faces, key=lambda f: f.cx))
 

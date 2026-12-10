@@ -42,6 +42,9 @@ step("顔検出と表情（本物のモデル）")
 from vision import FaceFinder  # noqa: E402
 
 finder = FaceFinder()
+print("  表情モデル:", "使える" if finder.expressions_available else f"使えない（{finder.expression_error}）")
+if "--require-expressions" in sys.argv:
+    assert finder.expressions_available, "表情モデルを読み込めない"
 frame = np.full((1944, 2592, 3), 128, np.uint8)
 t = time.monotonic()
 g = finder.find(frame, expressions=True)
@@ -52,7 +55,9 @@ cv2.ellipse(img, (648, 486), (120, 160), 0, 0, 360, (150, 180, 220), -1)
 for x in (600, 696):
     cv2.circle(img, (x, 440), 12, (40, 40, 40), -1)
 cv2.ellipse(img, (648, 560), (50, 20), 0, 0, 180, (60, 60, 160), 6)
-print("  表情:", finder._expression(img, 0.4, 0.3, 0.6, 0.7))
+if finder.expressions_available:
+    print("  表情:", finder._expression(img, 0.4, 0.3, 0.6, 0.7))
+print("  find(expressions=True):", finder.find(img, expressions=True))
 finder.close()
 
 step("ロボットの部品を組み立てる（つながない）")

@@ -96,7 +96,7 @@ def self_check(feed: FrameFeed, finder, monitor: Monitor) -> dict:
     """起動時に、カメラの速さと顔検出にかかる時間を測ってログに出す（会場で重さを判断するため）。"""
     fps = feed.measure_fps(2.0)
     frame = feed.fresh(timeout=3.0)
-    diag: dict = {"camera_fps": round(fps, 1)}
+    diag: dict = {"camera_fps": round(fps, 1), "expressions": getattr(finder, "expressions_available", True)}
     if frame is None:
         logger.error("自己診断: カメラからフレームが届きません")
     else:
