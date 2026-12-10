@@ -101,3 +101,32 @@ def test_speech_engine_is_importable_the_way_the_sdk_imports_it():
     assert hasattr(importlib.import_module("piper"), "PiperVoice")
     assert hasattr(importlib.import_module("piper.download"), "find_voice")
     assert md.version("piper-plus").startswith("1.")
+
+
+def test_bundled_nltk_data_satisfies_the_sdk_without_downloading(tmp_path):
+    """同梱の NLTK データだけで、SDK の日本語の声の準備（英語の読みのデータの確認）が通る。
+
+    ダウンロードは一切させない（fetch=False）。空のキャッシュ・空の HOME の別プロセスで確かめる。
+    """
+    import hashlib
+    import os
+    import subprocess
+    import sys
+
+    from palmimo_sdk.io.tts import piper as sdk_piper
+
+    for archive, (_, _, sha256, _) in sdk_piper._NLTK_RESOURCES.items():
+        data = (main.NLTK_DIR / archive).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == sha256, archive  # SDK が固定しているのと同じファイル
+
+    env = {k: v for k, v in os.environ.items() if k not in ("NLTK_DATA",)}
+    env.update(HOME=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    code = (
+        "import main; main.use_bundled_nltk_data();"
+        "from palmimo_sdk.io.tts.piper import ensure_nltk_data; ensure_nltk_data(fetch=False);"
+        "import g2p_en; print('ok')"
+    )
+    r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stderr[-2000:]
+    assert "Downloading" not in r.stdout + r.stderr  # g2p_en も読み込み時にダウンロードしない

@@ -26,6 +26,16 @@ from status import DebugTrail, Monitor
 
 logger = logging.getLogger("cameraman")
 
+# 日本語の声（多言語モデル）が起動時に要求する NLTK のデータ。同梱したものを使い、ダウンロードしない
+NLTK_DIR = Path(__file__).parent / "models" / "nltk_data"
+
+
+def use_bundled_nltk_data() -> None:
+    """NLTK が同梱のデータを最初に探すようにする（NLTK を読み込む前に呼ぶ）。"""
+    current = os.environ.get("NLTK_DATA", "")
+    if str(NLTK_DIR) not in current.split(os.pathsep):
+        os.environ["NLTK_DATA"] = os.pathsep.join(p for p in (str(NLTK_DIR), current) if p)
+
 # DevKit の上でほかのものが使っているポート（palmimo-devkit の teleop の注記より）
 RESERVED_PORTS = {80: "Palmimo Portal", 8080: "Palmimo Portal", 8765: "MCP サーバー", 8000: "teleop アプリ"}
 
@@ -93,6 +103,7 @@ def connect_hint(error: BaseException) -> str | None:
     text = str(error)
     by_text = [
         ("Cannot open camera", "カメラを開けません。カメラのケーブルと、ほかのアプリがカメラを使っていないかを確かめてください"),
+        ("NLTK", "英語の読みのデータ（NLTK）が見つかりません。models/nltk_data がそろっているか（アプリを更新し直す）確かめてください"),
         ("piper", "声の準備ができません。最初の起動は声のモデル（約 38 MB）をダウンロードするので、ネットにつながっているか確かめてください"),
         ("audio player", "音を出すプログラム（aplay）が見つかりません。Palmimo で sudo apt install -y alsa-utils"),
         ("audio playback", "スピーカーで音を出せません。ReSpeaker の USB ケーブルを確かめてください"),
@@ -124,6 +135,7 @@ def self_check(feed: FrameFeed, finder, monitor: Monitor) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    use_bundled_nltk_data()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     app_id = os.environ.get("PALMIMO_APP_ID", "local.cameraman")

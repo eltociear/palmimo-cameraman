@@ -68,12 +68,30 @@ for res in ("full", "half"):
     print(f"  {res}: {type(robot).__name__}, camera {robot.camera.config}")
 
 step("日本語の声（SDK の PiperEngine、声のモデルをダウンロード）")
+import os  # noqa: E402
+
 import lines as L  # noqa: E402
-from palmimo_sdk.io.tts.piper import PiperEngine  # noqa: E402
+
+# 実機と同じ状況: キャッシュは空、GitHub から NLTK のデータは取れない（同梱のものだけで通ること）
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp()
+main.use_bundled_nltk_data()
+from palmimo_sdk.io.tts import piper as sdk_piper  # noqa: E402
+
+_real_download = sdk_piper.download_atomic
+
+
+def _no_nltk_download(url, *a, **k):
+    if "nltk_data" in url:
+        raise OSError(f"NLTK のダウンロードは禁止（同梱のデータを使うはず）: {url}")
+    return _real_download(url, *a, **k)
+
+
+sdk_piper.download_atomic = _no_nltk_download
+PiperEngine = sdk_piper.PiperEngine
 
 with tempfile.TemporaryDirectory() as d:
     t = time.monotonic()
-    engine = PiperEngine(data_dir=d)
+    engine = PiperEngine()  # SDK の既定（Speaker と同じ）: 共有キャッシュに声のモデルを取る
     engine.preflight("ja")
     voice = engine.load_voice("ja")
     print(f"  声のモデル: {time.monotonic() - t:.1f} s")
@@ -88,6 +106,14 @@ with tempfile.TemporaryDirectory() as d:
         rms = float(np.sqrt((a ** 2).mean())) if a.size else 0.0
         print(f"  {text} -> {secs:.2f} s の音声, 合成 {time.monotonic() - t:.2f} s, rms {rms:.0f}")
         assert secs > 0.5 and rms > 500, "音声が空か無音"
+
+step("Speaker.open()（robot.connect() の中で声を準備するところ。NLTK は同梱のものだけ）")
+from palmimo_sdk import Speaker, SpeakerConfig  # noqa: E402
+
+speaker = Speaker(SpeakerConfig(lang="ja", device_name_hint="ReSpeaker"))
+speaker.open()
+speaker.close()
+print("  OK")
 
 step("Portal と同じ引数で起動の手前まで")
 import tomllib  # noqa: E402
