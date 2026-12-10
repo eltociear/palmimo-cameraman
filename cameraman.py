@@ -636,8 +636,13 @@ class Cameraman:
 
     # ---- 3. 撮影 -----------------------------------------------------------
 
-    def shoot(self, pose: str | None = None) -> Shot | None:
-        """1 枚撮る。pose があれば、そのポーズを頼んでから撮る（笑顔は待たない。変顔でもよいように）。"""
+    def shoot(self, pose: str | None = None, *, smile: bool | None = None) -> Shot | None:
+        """1 枚撮る。pose があれば、そのポーズを頼んでから撮る。
+
+        smile: 全員の笑顔を待つか。既定は「お題が無いときだけ待つ」（変顔やびっくり顔でも撮れるように）。
+        """
+        if smile is None:
+            smile = not pose
         self.state("shooting")
         if pose:
             self.face("IDEA")
@@ -646,7 +651,7 @@ class Cameraman:
         best: tuple[float, Group, object] | None = None
         blinks = BlinkBaseline()
         for attempt in range(self.args.max_retakes + 1):
-            take = self._take(blinks, first=attempt == 0, smile=not pose)
+            take = self._take(blinks, first=attempt == 0, smile=smile)
             if take is None:
                 break
             if best is None or take[0] > best[0]:
@@ -779,28 +784,26 @@ class Cameraman:
         self.trace("review", review.good_point + (f" / 次: {review.next_pose}" if review.next_pose else ""))
         return review
 
-    def suggest_pose(self) -> None:
-        """撮る前に、AI に「撮りたいイメージ」に近づくポーズを 1 つ考えてもらって頼む（AI があるときだけ）。"""
+    def suggest_pose(self):
+        """撮る前に、AI に「撮りたいイメージ」に近づくポーズを 1 つ考えてもらう（AI があるときだけ）。Pose か None。"""
         job = self._pose_job or self._ai_start("start_pose", self.snap(), self.expected)
         self._pose_job = None
         if job is None:
-            return
+            return None
         if not job.done():
             self.face("THINKING")
             self.chat(L.THINK_POSE)
-        advice = self._ai_wait(job)
-        if advice:
-            self.face("IDEA")
-            self.say(advice)
-            self.trace("pose", advice)
-            self.pause(POSE_SECONDS)
+        pose = self._ai_wait(job)
+        if pose:
+            self.trace("pose", pose.advice + ("" if pose.smile else "（笑顔は待たない）"))
+        return pose
 
     def photo_session(self) -> list[Shot]:
         """1 組ぶんの撮影: 1 枚目 → 講評 → ポーズを変えて shots 枚まで。"""
         self._reviewed: set[str] = set()
         self._group_id = None
-        self.suggest_pose()
-        shot = self.shoot()
+        idea = self.suggest_pose()
+        shot = self.shoot(idea.advice, smile=idea.smile) if idea else self.shoot()
         if not shot:
             return []
         shots = [shot]

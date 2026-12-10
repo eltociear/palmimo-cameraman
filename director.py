@@ -39,8 +39,9 @@ POSE_SCHEMA = {
     "type": "object",
     "properties": {
         "advice": {"type": "string", "description": "撮る直前にみんなへ頼むポーズ 1 つ（30 文字以内）"},
+        "smile": {"type": "boolean", "description": "このポーズは笑顔で撮るものか（クール・変顔・びっくり顔などなら false）"},
     },
-    "required": ["advice"],
+    "required": ["advice", "smile"],
     "additionalProperties": False,
 }
 
@@ -56,6 +57,17 @@ REVIEW_SCHEMA = {
 
 DEFAULT_STYLE = "みんなが楽しそうな、自然な記念写真"
 MAX_CHARS = 40  # これより長い答えは読み上げが長すぎるので使わない
+
+
+@dataclass
+class Pose:
+    advice: str
+    smile: bool = True  # 笑顔がそろうのを待つか（クールなポーズや変顔なら待たない）
+
+
+def _parse_pose(got: dict) -> "Pose | None":
+    advice = _short(got.get("advice"))
+    return Pose(advice, got.get("smile") is not False) if advice else None
 
 
 @dataclass
@@ -167,7 +179,7 @@ class Director:
     def start_pose(self, frame, people: int) -> "Job | None":
         """撮る直前に頼むポーズ（1 文）を考え始める。"""
         return self._start(self._prompt(people, "このイメージに近づけるために、撮る直前にみんなへ頼むポーズを 1 つ決めてください。",
-                                        self.style), frame, POSE_SCHEMA, lambda got: _short(got.get("advice")))
+                                        self.style), frame, POSE_SCHEMA, _parse_pose)
 
     def start_review(self, frame, people: int) -> "Job | None":
         """撮った写真の講評を考え始める。"""

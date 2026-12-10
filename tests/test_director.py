@@ -87,7 +87,7 @@ def test_pose_shots_stop_when_the_group_left(tmp_path):
 
 
 def test_ai_pose_and_review_are_spoken_and_drive_the_next_pose(tmp_path):
-    client = FakeClient({"advice": "みんなで指でハートを作ってみて"},
+    client = FakeClient({"advice": "みんなで指でハートを作ってみて", "smile": True},
                         {"good_point": "ハートがそろってかわいい", "next_pose": "つぎは手をつないでみて"},
                         {"good_point": "なかよしな感じが出てる", "next_pose": "つぎは上を見てみて"})
     d = Director("韓国風のおしゃれな写真", client=client)
@@ -151,7 +151,7 @@ def test_real_sdk_builds_the_request_and_parses_the_answer():
                 "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
                 "stop_reason": "end_turn", "stop_sequence": None,
                 "usage": {"input_tokens": 1, "output_tokens": 1},
-                "content": [{"type": "text", "text": json.dumps({"advice": "みんなでピースしてみて"})}],
+                "content": [{"type": "text", "text": json.dumps({"advice": "みんなでピースしてみて", "smile": True})}],
             }).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -166,7 +166,7 @@ def test_real_sdk_builds_the_request_and_parses_the_answer():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         client = anthropic.Anthropic(api_key="test", base_url=f"http://127.0.0.1:{srv.server_port}", max_retries=0)
-        assert Director("", client=client).pose(FRAME, 2) == "みんなでピースしてみて"
+        assert Director("", client=client).pose(FRAME, 2).advice == "みんなでピースしてみて"
     finally:
         srv.shutdown()
     assert seen["path"].startswith("/v1/messages")
@@ -259,3 +259,23 @@ def test_purge_removes_notes(tmp_path):
     old = time.time() - 7200
     os.utime(p, (old, old))
     assert photo.purge(tmp_path, 1) == 1 and not photo.note_path(p).exists()
+
+
+def test_ai_cool_pose_does_not_wait_for_smiles(tmp_path):
+    """AI が「クールにきめて」と言ったのに、笑うまで待って「もっと笑って」と言わない。"""
+    client = FakeClient({"advice": "クールにきめてみて", "smile": False}, {"good_point": "かっこいい"})
+    w = World([Person(0, smile=0.0)])
+    m = make(w, tmp_path, director=Director("", client=client), shots=1, smile_timeout=30.0)
+    assert m.compose()
+    t0 = w.t
+    m.photo_session()
+    assert "クールにきめてみて" in w.said and L.MORE_SMILE not in w.said
+    assert w.t - t0 < 30
+
+
+def test_ai_pose_without_smile_field_still_waits_for_smiles():
+    from director import _parse_pose
+
+    assert _parse_pose({"advice": "ピースして"}).smile is True
+    assert _parse_pose({"advice": "クールに", "smile": False}).smile is False
+    assert _parse_pose({"advice": ""}) is None
