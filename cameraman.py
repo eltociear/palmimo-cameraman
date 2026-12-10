@@ -102,6 +102,7 @@ class BlinkBaseline:
 
 
 MIN_TURN_SECONDS = 0.3
+COUNT_SECONDS = 0.8  # カウントダウンの 1 つぶんの最短の間隔
 STALE_FRAMES = 3  # 動いた直後に読み捨てる枚数（V4L2 の既定のバッファは 4 枚）
 FOLLOW_DEADBAND = 0.12  # 待っている間、これ以上まん中からずれたら人のほうを向く（画面幅の割合）
 SCAN_SECONDS = 6.0  # 誰も見えないまま、これだけ経ったら首を振って探す
@@ -109,6 +110,18 @@ BODY_LIMIT_DEG = 100.0  # 待っている間に体ごと向いてよい角度（
 NECK_DEG_PER_S = 70.0  # SDK の首の追従（15 tick/フレーム × 60 fps ≒ 79°/秒）より少し遅めに見積もる
 NECK_SETTLE_S = 0.25  # 止まってから揺れが収まるまで
 LOCOMOTION = ("backward", "forward", "rotate_left", "rotate_right")
+
+
+def neck_did_not_move(views: list[Group]) -> bool:
+    """左・正面・右に首を振って見た 3 枚で、顔がどれも画面の同じ位置にいれば True（首が動いていない）。
+
+    首が動いていれば、22° 振るごとに顔は画面幅の 3 割ほど横へずれる。
+    """
+    left, center, right = views
+    if not center or len(left) != len(center) or len(right) != len(center):
+        return False
+    same = lambda a, b: all(abs(x.cx - y.cx) < 0.03 and abs(x.cy - y.cy) < 0.03 for x, y in zip(a.faces, b.faces))  # noqa: E731
+    return same(left, center) and same(right, center)
 
 
 def leg_trip(trip) -> bool:
@@ -150,6 +163,7 @@ class Cameraman:
         self._barker_i = 0
         self._last_group = Group([])
         self._speech = None  # 最後に頼んだセリフ
+        self._speech_failed = False
         self._last_seen = None  # (frame, group)
         self.trail = trail
 
@@ -163,6 +177,15 @@ class Cameraman:
             self._speech = handle
             if wait:
                 handle.join()
+                self._check_speech(handle)
+
+    def _check_speech(self, handle) -> None:
+        """声が出なかったら（再生や合成の失敗）、1 回だけログに出す。黙ったまま動き続けると気づけないため。"""
+        error = getattr(handle, "error", None)
+        if error is not None and not self._speech_failed:
+            self._speech_failed = True
+            logger.error("声が出ていません（%s）。スピーカー（ReSpeaker）の USB と、mode=check の「スピーカー」を確かめてください",
+                         error)
 
     def chat(self, text: str) -> bool:
         """言えたら言う、ひとこと（待たない）。まだ前のセリフを話していたら言わずに捨てる。
@@ -420,12 +443,23 @@ class Cameraman:
         self.face("THINKING")
         seen: list[tuple[float, float]] = []  # (顔の左端, 右端) の角度
         hfov = self.cal.hfov
+        views: list[Group] = []
         for h in (-SURVEY_DEG, 0.0, SURVEY_DEG) if self.neck_ok else (0.0,):
             self.point(h, None)
             group, _ = self.look()
+            views.append(group)
             self.trace(f"survey{h:+.0f}", f"首 {self.neck_h:+.0f}° から {len(group)} 人")
             for f in group.faces:
                 seen.append((self.neck_h + (f.x0 - 0.5) * hfov, self.neck_h + (f.x1 - 0.5) * hfov))
+        if len(views) == 3 and neck_did_not_move(views):
+            # 首を左右に 44° 振ったのに、顔が画面の同じところにいる = 首が実際には動いていない
+            # （引っかかっている・サーボが応えていない）。同じ人を 3 回数えないよう、正面だけで数え、
+            # 以後は体で向きを合わせる
+            logger.error("首を振っても映像が変わりません。首が動いていないようなので、体で向きを合わせます")
+            self.trace("neck-stuck", "首を振っても顔の位置が変わらない")
+            self.neck_ok = False
+            self.yaw = 0.0  # 首は命令どおりには向いていない。見えているのは正面（体の向き）とみなす
+            seen = [((f.x0 - 0.5) * hfov, (f.x1 - 0.5) * hfov) for f in views[1].faces]
         if not seen:
             return None
         count = count_people(seen)
@@ -642,8 +676,11 @@ class Cameraman:
         if first:
             self.say(L.READY)
             for word, expr in L.COUNTDOWN:
+                t = self.clock()
                 self.face(expr)
                 self.say(word)
+                # 声が短くても（出なくても）、数える間隔は保つ
+                self.pause(max(0.0, COUNT_SECONDS - (self.clock() - t)))
         else:
             self.say(L.AGAIN)
 
@@ -692,24 +729,31 @@ class Cameraman:
         n = len(shot.group)
         self.say(L.done(n, shot.group.mean_smile >= 0.7))
         self.walk("clap", 3.0)
-        self.go_home()
 
     def go_home(self) -> None:
         """もとの場所・向きへ。下がったのは回った後なので、先に（回ったままの向きで）前へ戻り、
         それから向きを戻す。逆の順だと、回った角度のぶん横にずれていく。"""
-        self.point(0.0, 0.0)
+        self.return_position()
+        self.face_front()
+
+    def return_position(self) -> None:
+        """下がった分だけ前へ戻る（向きはそのまま。撮った組のほうを見たまま）。"""
         while self.backs > 0 and self.legs_ok:
             if not self.walk("forward"):
                 break
             self.backs -= 1
+        if self.backs > 0:
+            logger.warning("元の位置に %d 歩ぶん戻れていない（次の回はその分だけ下がれる回数が減る）", self.backs)
+
+    def face_front(self) -> None:
+        """首を真ん中へ、体をもとの向きへ。"""
+        self.point(0.0, 0.0)
         # 1 回の turn は 2 秒まで。大きく回っていたら何回かに分けて戻す。いちばん短い回転
         # （0.3 秒）の半分より小さいずれは、回すとかえって行き過ぎるのでそのままにする
         enough = max(2.0, 0.5 * MIN_TURN_SECONDS * self.cal.rotate_deg_per_s)
         for _ in range(4):
             if abs(self.body) < enough or not self.turn(-self.body):
                 break
-        if self.backs > 0:
-            logger.warning("元の位置に %d 歩ぶん戻れていない（次の回はその分だけ下がれる回数が減る）", self.backs)
 
     def session(self) -> None:
         """1 組ぶん: 待つ → 構図 → 撮影 → 片付け → いなくなるのを待つ。"""
@@ -719,11 +763,13 @@ class Cameraman:
         shot = self.shoot() if self.compose(trigger) else None
         if shot:
             self.celebrate(shot)
-        else:
-            self.go_home()
+        # 撮った組のほうを向いたまま、いなくなるのを待つ。先に正面へ戻ると、横にいた組が
+        # 見えなくなって「もういない」と思い、同じ組を見つけ直して撮り続けてしまう
+        self.return_position()
         self.face("SMILE")
         self.chat(L.NEXT)
         self.wait_until_gone()
+        self.face_front()
 
     def loop(self) -> None:
         failures = 0

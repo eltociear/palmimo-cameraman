@@ -397,3 +397,18 @@ def test_does_not_fidget_when_people_are_nearly_centered(tmp_path):
     m = make(w, tmp_path)
     m.wait_for_people()
     assert w.yaw == 0 and w.body == 0
+
+
+def test_does_not_reshoot_a_group_standing_off_to_the_side(tmp_path):
+    """横にいた組を撮ったあと、その組のほうを向いたまま「いなくなるのを待つ」。
+
+    先に正面へ戻ると、横の組が見えなくなって「もういない」と思い込み、見つけ直して撮り続けてしまう。
+    """
+    w = World([Person(40), Person(48)])
+    m = make(w, tmp_path, max_back_steps=0)
+    seen_while_waiting = []
+    m.wait_until_gone = lambda: seen_while_waiting.append(len(m.look()[0]))
+    m.session()
+    assert len(list(tmp_path.glob("*.jpg"))) == 1
+    assert seen_while_waiting == [2]  # 待っている間も、撮った 2 人が見えている
+    assert abs(w.body) < 7 and w.yaw == 0  # 待ち終わったら正面へ戻る

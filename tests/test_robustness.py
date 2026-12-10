@@ -122,3 +122,47 @@ def test_calibration_returns_to_heading_even_when_it_fails(tmp_path):
     with pytest.raises(RuntimeError):
         m.calibrate()
     assert w.body == pytest.approx(0.0, abs=1.0) and m.yaw == 0.0
+
+
+def test_survey_detects_a_neck_that_does_not_actually_move(tmp_path):
+    """首の命令は通るのに実際には動かない（引っかかっている）と、同じ人を 3 回数えて下がり続ける。"""
+    w = World([Person(-10), Person(0), Person(10)])
+    m = make(w, tmp_path)
+    w.look = lambda p, y: True  # 命令は受け付けるが首は動かない
+    count, left, right = m.survey()
+    assert count == 3 and not m.neck_ok
+    assert abs((left + right) / 2) < 3  # 角度は正面基準（最後に命令した首の向きで数えない）
+
+
+def test_countdown_keeps_its_pace_even_when_speech_is_instant(tmp_path):
+    from cameraman import COUNT_SECONDS
+
+    w = World([Person(0, smile=0.9)])
+    m = make(w, tmp_path)
+    m.compose()
+    times = []
+    orig = w.say
+
+    def timed(text):
+        times.append((text, w.t))
+        h = orig(text)
+        w._speech_end = w.t  # 声が一瞬で終わる（スピーカーが鳴らない）
+        return h
+
+    w.say = timed
+    m.shoot()
+    counts = [t for text, t in times if text in ("さん", "にー", "いち")]
+    assert len(counts) == 3 and min(b - a for a, b in zip(counts, counts[1:])) >= COUNT_SECONDS - 1e-9
+
+
+def test_speech_failure_is_logged_once(tmp_path, caplog):
+    import logging
+
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    w.say = lambda text: type("H", (), {"join": lambda self, t=None: None, "is_alive": lambda self: False,
+                                         "error": RuntimeError("aplay exited 1")})()
+    with caplog.at_level(logging.ERROR, logger="cameraman"):
+        m.say("いち")
+        m.say("にー")
+    assert sum("声が出ていません" in r.message for r in caplog.records) == 1
