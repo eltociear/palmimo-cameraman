@@ -34,14 +34,19 @@ def test_every_placeholder_is_declared():
 
 def test_defaults_parse():
     args = main.parse_args(portal_argv())
-    assert args.mode == "run" and args.stamp is True and args.port == 8080
+    assert args.mode == "run" and args.stamp is True and args.port == 8088
 
 
 def test_every_choice_and_flag_parses():
     for name, p in MANIFEST["params"].items():
         for value in p.get("choices", []):
             assert getattr(main.parse_args(portal_argv({name: value})), name) == value
+    # bool は true で flag、false で要素ごと消える
     assert main.parse_args(portal_argv({"stamp": False})).stamp is False
+    assert main.parse_args(portal_argv({"hide_live": True})).live is False
+    assert main.parse_args(portal_argv({"hide_live": False})).live is True
+    assert main.parse_args(portal_argv({"debug": True})).debug is True
+    assert main.parse_args(portal_argv({"debug": False})).debug is False
     for name, p in MANIFEST["params"].items():
         if p["type"] in ("int", "float"):
             main.parse_args(portal_argv({name: p["min"]}))
@@ -56,3 +61,29 @@ def test_only_top_level_keys_the_released_portal_knows():
     """
     released = {"schema", "name", "description", "command", "url", "devices", "env", "params"}
     assert set(MANIFEST) <= released, set(MANIFEST) - released
+
+
+def test_default_port_does_not_collide_with_the_devkit():
+    """80/8080 は Portal、8765 は MCP サーバー、8000 は teleop が使う。"""
+    assert MANIFEST["params"]["port"]["default"] not in main.RESERVED_PORTS
+    assert main.parse_args([]).port not in main.RESERVED_PORTS
+
+
+def test_manifest_matches_the_spec_details():
+    """v0.1.5 の仕様（doc/reference/app-manifest.md）の細かい決まり。"""
+    assert re.fullmatch(r"[a-z][a-z0-9-]{0,39}", MANIFEST["name"])
+    assert 1 <= len(MANIFEST["description"]) <= 200
+    assert set(MANIFEST["devices"]) <= {"camera", "audio", "motor_display"}
+    assert MANIFEST["url"].startswith("http://")
+    extra = {"string": {"pattern", "max_length"}, "int": {"min", "max"}, "float": {"min", "max"},
+             "enum": {"choices"}, "bool": {"flag"}}
+    for name, p in MANIFEST["params"].items():
+        assert re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name)
+        assert set(p) <= {"type", "default", "description"} | extra[p["type"]], name
+        assert "default" in p, f"{name} に既定値がないと、Portal で毎回入力が必要になる"
+        if p["type"] == "int":
+            assert type(p["default"]) is int and p["min"] <= p["default"] <= p["max"]
+        if p["type"] == "float":
+            assert type(p["default"]) is float and p["min"] <= p["default"] <= p["max"]
+        if p["type"] == "bool":
+            assert f"{{{name}}}" in MANIFEST["command"], f"{name} は要素まるごとで使う"

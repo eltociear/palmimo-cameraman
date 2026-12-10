@@ -30,10 +30,10 @@ description = "run = 撮影。calibrate = 最初に 1 回、1 人に正面に立
 
 [params.port]
 type = "int"
-default = 8080
+default = 8088
 min = 1024
 max = 65535
-description = "写真ギャラリーのポート"
+description = "写真ギャラリーのポート。80・8080（Portal）、8765（MCP サーバー）、8000（teleop）とは別の番号にする"
 
 [params.min_people]
 type = "int"

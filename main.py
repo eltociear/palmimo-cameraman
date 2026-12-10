@@ -26,6 +26,9 @@ from status import DebugTrail, Monitor
 
 logger = logging.getLogger("cameraman")
 
+# DevKit の上でほかのものが使っているポート（palmimo-devkit の teleop の注記より）
+RESERVED_PORTS = {80: "Palmimo Portal", 8080: "Palmimo Portal", 8765: "MCP サーバー", 8000: "teleop アプリ"}
+
 
 def build_robot(args: argparse.Namespace):
     from palmimo_sdk import HeadCamera, HeadCameraConfig, Palmimo
@@ -50,7 +53,7 @@ def build_robot(args: argparse.Namespace):
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="カメラマン Palmimo")
     p.add_argument("--mode", choices=["run", "calibrate", "check"], default="run")
-    p.add_argument("--port", type=int, default=8080, help="写真ギャラリーのポート")
+    p.add_argument("--port", type=int, default=8088, help="写真ギャラリーのポート（80/8080 は Portal、8765 は MCP サーバーが使う）")
     p.add_argument("--host", default="localhost", help="LAN の IP が分からないときに URL に使う名前（Portal が {host} を渡す）")
     p.add_argument("--min-people", type=int, default=1)
     p.add_argument("--max-back-steps", type=int, default=3, help="後ろに下がる最大回数（机から落ちないように）")
@@ -128,7 +131,14 @@ def main(argv: list[str] | None = None) -> None:
     else:
         args.barker_interval = 0  # 測っている間は呼び込まない
     url = page_url(args.host, args.port)
-    server = serve(photo_dir, args.port, url, monitor, trail=trail, live=args.live)
+    if args.port in RESERVED_PORTS:
+        logger.warning("ポート %d は %s が使っています。port を 8088 などに変えてください", args.port, RESERVED_PORTS[args.port])
+    try:
+        server = serve(photo_dir, args.port, url, monitor, trail=trail, live=args.live)
+    except OSError as e:
+        logger.error("ギャラリーをポート %d で開けませんでした（%s）。ほかのアプリが使っています。"
+                     "Portal でこのアプリの port を別の番号（8088 など）に変えてください", args.port, e)
+        raise
     logger.info("ギャラリー: %s  （写真の保存先: %s）", url, photo_dir)
     if trail is not None:
         logger.info("判断の記録: %sdebug", url)
