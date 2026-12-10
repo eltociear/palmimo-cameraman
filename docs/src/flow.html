@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- 1 組を撮る流れ。scripts/render_docs.sh で docs/flow-ja.png / docs/flow-en.png に書き出す -->
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1280px;height:330px;overflow:hidden}
+body{background:#faf7f0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans",system-ui,sans-serif;color:#2b2118;display:flex;align-items:center;justify-content:center;gap:0}
+.step{width:176px;background:#fff;border:2px solid #ecdcc4;border-radius:22px;padding:22px 12px 18px;text-align:center;position:relative;box-sizing:border-box;height:250px}
+.n{position:absolute;top:-16px;left:50%;transform:translateX(-50%);background:#b5651d;color:#fff;width:32px;height:32px;border-radius:50%;font-weight:800;font-size:18px;line-height:32px}
+.i{font-size:50px;line-height:1;margin:8px 0 12px}
+h3{margin:0 0 8px;font-size:21px}
+p{margin:0;font-size:14.5px;line-height:1.5;color:#6b5a4a}
+.arrow{width:22px;text-align:center;color:#d9b88f;font-size:26px;font-weight:800}
+.en p{font-size:14px}.en h3{font-size:19px}
+</style></head><body>
+<div class="step"><div class="n">1</div><div class="i">👋</div><h3 data-ja="呼び込み" data-en="Call out"></h3><p data-ja="見回して<br>「記念写真<br>いかがですかー！」" data-en="Looks around:<br>“Group photo,<br>anyone?”"></p></div>
+<div class="arrow">›</div>
+<div class="step"><div class="n">2</div><div class="i">👀</div><h3 data-ja="見渡す" data-en="Survey"></h3><p data-ja="首を左右に振って<br>人数と広がりを<br>数える" data-en="Turns its head<br>to count everyone<br>and the spread"></p></div>
+<div class="arrow">›</div>
+<div class="step"><div class="n">3</div><div class="i">🦀</div><h3 data-ja="構図合わせ" data-en="Frame"></h3><p data-ja="全員が入るまで<br>下がって<br>まん中に合わせる" data-en="Steps back until<br>all fit, then<br>centers the group"></p></div>
+<div class="arrow">›</div>
+<div class="step"><div class="n">4</div><div class="i">📸</div><h3 data-ja="撮影" data-en="Shoot"></h3><p data-ja="さん、にー、いち<br>全員が笑って目を<br>開けた 1 枚を選ぶ" data-en="3, 2, 1 — keeps<br>the frame where all<br>smile, eyes open"></p></div>
+<div class="arrow">›</div>
+<div class="step"><div class="n">5</div><div class="i">✌️</div><h3 data-ja="ポーズ撮り" data-en="Pose shot"></h3><p data-ja="「みんなで<br>ピースしてー！」<br>ひとことの講評つき" data-en="“Everyone,<br>peace sign!”<br>plus a kind review"></p></div>
+<div class="arrow">›</div>
+<div class="step"><div class="n">6</div><div class="i">📱</div><h3 data-ja="ギャラリー" data-en="Gallery"></h3><p data-ja="元の位置に戻り<br>スマホで QR から<br>写真を保存" data-en="Walks back home;<br>guests scan the QR<br>to save photos"></p></div>
+<script>
+const lang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "ja";
+document.body.classList.add(lang);
+document.querySelectorAll("[data-ja]").forEach(e => { e.innerHTML = e.dataset[lang]; });
+</script>
+</body></html>

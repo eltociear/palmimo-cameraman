@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- ギャラリーをスマホの枠に入れて説明を付けた絵。動いているギャラリーの URL を ?src= で渡す（scripts/render_docs.sh） -->
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1100px;height:780px;overflow:hidden}
+body{background:#efe6d6;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans",system-ui,sans-serif;color:#2b2118;position:relative}
+.phone{position:absolute;left:110px;top:30px;width:390px;height:692px;border-radius:46px;background:#2b2118;padding:14px;box-shadow:0 20px 50px #0004}
+.phone iframe{width:390px;height:692px;border:0;border-radius:34px;background:#faf7f0;display:block}
+.c{position:absolute;left:600px;width:440px}
+.c b{display:block;font-size:24px;margin-bottom:4px}
+.c span{font-size:17px;color:#6b5a4a;line-height:1.5}
+.dot{position:absolute;width:14px;height:14px;border-radius:50%;background:#b5651d;box-shadow:0 0 0 5px #b5651d44}
+svg{position:absolute;inset:0}
+</style></head><body>
+<div class="phone"><iframe id="a"></iframe></div>
+<svg width="1100" height="780"><g stroke="#b5651d" stroke-width="3" fill="none" stroke-dasharray="2 7" stroke-linecap="round">
+<path d="M500 122 Q550 110 590 100"/><path d="M494 220 Q550 236 590 250"/><path d="M318 472 Q460 470 590 420"/><path d="M246 541 Q430 600 590 590"/></g></svg>
+<div class="dot" style="left:493px;top:115px"></div>
+<div class="dot" style="left:487px;top:213px"></div>
+<div class="dot" style="left:311px;top:465px"></div>
+<div class="dot" style="left:239px;top:534px"></div>
+<div class="c" style="top:62px"><b data-ja="QR でほかの人へ" data-en="Pass it on by QR"></b><span data-ja="開けた住所の QR をそのまま見せられる" data-en="Shows the QR of the address you opened, ready to show others"></span></div>
+<div class="c" style="top:212px"><b data-ja="Palmimo の目" data-en="Palmimo's eye view"></b><span data-ja="いま何をしているかと、見ている映像（顔の枠つき）" data-en="What it is doing now, and the live view with face boxes"></span></div>
+<div class="c" style="top:384px"><b data-ja="お題とひとこと" data-en="Pose prompt and review"></b><span data-ja="写真ごとに、出したお題と良かったところ" data-en="Each photo keeps its pose prompt and what went well"></span></div>
+<div class="c" style="top:556px"><b data-ja="組ごとにまとまる" data-en="Grouped by party"></b><span data-ja="「3 組目（2 枚）」。いちばん下に全部まとめた zip" data-en="“Party 3 (2 photos)”, with an all-photos zip at the bottom"></span></div>
+<script>
+const q = new URLSearchParams(location.search);
+const lang = q.get("lang") === "en" ? "en" : "ja";
+document.querySelectorAll("[data-ja]").forEach(e => { e.innerHTML = e.dataset[lang]; });
+document.getElementById("a").src = q.get("src");
+</script>
+</body></html>

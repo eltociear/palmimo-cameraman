@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- README の先頭の絵。scripts/render_docs.sh で docs/hero-ja.png / docs/hero-en.png に書き出す（?lang=en で英語） -->
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1280px;height:640px;overflow:hidden}
+body{background:#faf7f0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans",system-ui,sans-serif;color:#2b2118;position:relative}
+.dots{position:absolute;inset:0;background-image:radial-gradient(#e9dfcc 2px,transparent 2px);background-size:28px 28px;opacity:.7}
+.copy{position:absolute;left:72px;top:118px;width:520px}
+.kicker{display:inline-block;background:#b5651d;color:#fff;font-size:20px;font-weight:700;padding:6px 14px;border-radius:999px;letter-spacing:.02em}
+h1{font-size:66px;line-height:1.1;margin:22px 0 18px;font-weight:800}
+h1 small{display:block;font-size:30px;color:#b5651d;margin-bottom:6px}
+p{font-size:23px;line-height:1.6;margin:0;color:#5a4a3a}
+.chips{margin-top:28px;display:flex;flex-wrap:wrap;gap:10px}
+.chips span{background:#fff;border:2px solid #ecdcc4;border-radius:12px;padding:7px 14px;font-size:18px;font-weight:700;color:#6b4a2b}
+svg{position:absolute;right:0;top:0}
+.en h1{font-size:60px}
+</style></head><body>
+<div class="dots"></div>
+<div class="copy">
+  <span class="kicker" data-ja="Palmimo Portal アプリ" data-en="A Palmimo Portal app"></span>
+  <h1><small data-ja="集合写真の" data-en="Your group-photo"></small><span data-ja="カメラマン<br>Palmimo" data-en="Cameraman<br>Palmimo"></span></h1>
+  <p data-ja="人を見つけて、全員が入るまで下がって、<br>みんなが笑ったらパシャリ。" data-en="Finds people, steps back until everyone fits,<br>and shoots when the whole group smiles."></p>
+  <div class="chips">
+    <span data-ja="😊 笑顔と目つぶりを判定" data-en="😊 Smile &amp; blink check"></span>
+    <span data-ja="✌️ ポーズ撮り" data-en="✌️ Pose shots"></span>
+    <span data-ja="📱 QR でスマホに" data-en="📱 Photos by QR"></span>
+    <span data-ja="✨ Claude の演出（任意）" data-en="✨ Optional Claude director"></span>
+  </div>
+</div>
+
+<svg width="700" height="640" viewBox="0 0 700 640">
+  <!-- 被写体の 3 人（ファインダーの中） -->
+  <g transform="translate(330,150)">
+    <rect x="-14" y="-14" width="372" height="300" rx="26" fill="#fff" stroke="#ecdcc4" stroke-width="3"/>
+    <!-- ファインダーの角 -->
+    <g stroke="#b5651d" stroke-width="7" fill="none" stroke-linecap="round">
+      <path d="M10 46 V10 H46"/><path d="M298 10 H334 V46"/><path d="M10 226 V262 H46"/><path d="M298 262 H334 V226"/>
+    </g>
+    <!-- 人 -->
+    <g>
+      <path d="M40 272 q0 -78 62 -78 q62 0 62 78z" fill="#7fb3d5"/>
+      <circle cx="102" cy="150" r="46" fill="#f6d2b4"/>
+      <path d="M58 140 q4 -48 44 -50 q44 2 46 50 q-20 -24 -90 0z" fill="#4a3426"/>
+      <path d="M84 150 q6 -7 12 0 M108 150 q6 -7 12 0" stroke="#2b2118" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M88 168 q14 14 28 0" stroke="#2b2118" stroke-width="4" fill="#fff" stroke-linecap="round"/>
+      <circle cx="78" cy="166" r="7" fill="#f2a9a0" opacity=".7"/><circle cx="126" cy="166" r="7" fill="#f2a9a0" opacity=".7"/>
+    </g>
+    <g>
+      <path d="M118 272 q0 -92 54 -92 q54 0 54 92z" fill="#f4b860"/>
+      <circle cx="172" cy="122" r="50" fill="#eec09a"/>
+      <path d="M120 118 q2 -58 52 -58 q52 0 52 58 q-30 -30 -104 0z" fill="#2b2118"/>
+      <path d="M152 124 q6 -7 12 0 M180 124 q6 -7 12 0" stroke="#2b2118" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M156 142 q16 18 32 0z" fill="#fff" stroke="#2b2118" stroke-width="4" stroke-linejoin="round"/>
+      <circle cx="146" cy="140" r="7" fill="#f2a9a0" opacity=".7"/><circle cx="198" cy="140" r="7" fill="#f2a9a0" opacity=".7"/>
+      <!-- ピース -->
+      <g transform="translate(232,92) rotate(12)" fill="#eec09a" stroke="#c9946c" stroke-width="2">
+        <rect x="-2" y="-34" width="11" height="40" rx="5.5" transform="rotate(-12)"/>
+        <rect x="10" y="-34" width="11" height="40" rx="5.5" transform="rotate(10)"/>
+        <rect x="-6" y="0" width="30" height="26" rx="10"/>
+      </g>
+    </g>
+    <g>
+      <path d="M196 272 q0 -74 64 -74 q64 0 64 74z" fill="#9fcf9a"/>
+      <circle cx="262" cy="158" r="44" fill="#f6d2b4"/>
+      <path d="M218 150 q0 -48 44 -48 q44 0 44 48 q-10 -14 -30 -18 q-20 12 -58 18z" fill="#8a5a3a"/>
+      <path d="M246 158 q6 -7 12 0 M268 158 q6 -7 12 0" stroke="#2b2118" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M250 176 q12 12 24 0" stroke="#2b2118" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <circle cx="240" cy="172" r="7" fill="#f2a9a0" opacity=".7"/><circle cx="284" cy="172" r="7" fill="#f2a9a0" opacity=".7"/>
+    </g>
+    <!-- 笑顔判定の枠 -->
+    <g fill="none" stroke="#3aa655" stroke-width="3.5" stroke-dasharray="8 6">
+      <rect x="50" y="98" width="104" height="104" rx="10"/>
+      <rect x="116" y="66" width="112" height="112" rx="10"/>
+      <rect x="212" y="108" width="100" height="100" rx="10"/>
+    </g>
+  </g>
+
+  <!-- はい、チーズ！ -->
+  <g transform="translate(70,70)">
+    <path d="M0 22 q0 -22 22 -22 h196 q22 0 22 22 v34 q0 22 -22 22 h-120 l-30 30 l4 -30 h-50 q-22 0 -22 -22z" fill="#b5651d"/>
+    <text x="120" y="51" text-anchor="middle" font-size="28" font-weight="800" fill="#fff" data-ja="はい、チーズ！" data-en="Say cheese!"></text>
+  </g>
+
+  <!-- Palmimo（六足ロボット）。手前に小さく、カメラを向けている -->
+  <g transform="translate(150,440)">
+    <ellipse cx="0" cy="150" rx="150" ry="16" fill="#e6d8c0"/>
+    <!-- 脚 -->
+    <g stroke="#6b5a4a" stroke-width="12" stroke-linecap="round" fill="none">
+      <path d="M-60 70 L-112 52 L-128 146"/><path d="M-36 84 L-72 96 L-86 148"/><path d="M-10 90 L-18 112 L-26 150"/>
+      <path d="M60 70 L112 52 L128 146"/><path d="M36 84 L72 96 L86 148"/><path d="M10 90 L18 112 L26 150"/>
+    </g>
+    <!-- 胴 -->
+    <ellipse cx="0" cy="74" rx="96" ry="38" fill="#fffaf2" stroke="#6b5a4a" stroke-width="5"/>
+    <path d="M-70 68 q70 -26 140 0" stroke="#e9dfcc" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <!-- 首と頭 -->
+    <rect x="-10" y="-4" width="20" height="50" rx="8" fill="#6b5a4a"/>
+    <g transform="rotate(-6)">
+      <rect x="-78" y="-104" width="156" height="110" rx="34" fill="#fffaf2" stroke="#6b5a4a" stroke-width="5"/>
+      <rect x="-58" y="-84" width="116" height="70" rx="20" fill="#2b2118"/>
+      <!-- 顔のディスプレイ: にっこり -->
+      <path d="M-36 -48 q12 -16 24 0 M12 -48 q12 -16 24 0" stroke="#ffd166" stroke-width="7" fill="none" stroke-linecap="round"/>
+      <path d="M-14 -32 q14 12 28 0" stroke="#ffd166" stroke-width="6" fill="none" stroke-linecap="round"/>
+      <!-- カメラ -->
+      <circle cx="54" cy="-112" r="22" fill="#6b5a4a"/><circle cx="54" cy="-112" r="13" fill="#2b2118"/><circle cx="58" cy="-116" r="4" fill="#fff"/>
+    </g>
+    <!-- シャッターのきらめき -->
+    <g stroke="#f4b860" stroke-width="6" stroke-linecap="round">
+      <path d="M110 -140 l22 -18"/><path d="M118 -112 l30 -4"/><path d="M98 -162 l8 -26"/>
+    </g>
+  </g>
+</svg>
+<script>
+const lang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "ja";
+document.body.classList.add(lang);
+document.querySelectorAll("[data-ja]").forEach(e => { e.innerHTML = e.dataset[lang]; });
+</script>
+</body></html>

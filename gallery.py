@@ -57,7 +57,7 @@ figcaption{padding:6px 10px;font-size:.8rem;display:flex;justify-content:space-b
 figcaption .say{color:#444}
 figcaption a{white-space:nowrap}
 figcaption .say:empty{display:none}
-figure .pose{padding:0 10px 6px;font-size:.75rem;color:#b5651d}
+figure .pose{padding:6px 10px 0;font-size:.75rem;color:#b5651d}
 figure .pose:empty{display:none}
 h2{font-size:.95rem;margin:18px 0 0;color:#555}
 .all{text-align:center;margin:24px 0 8px;font-size:.85rem}
