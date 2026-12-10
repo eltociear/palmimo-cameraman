@@ -156,7 +156,7 @@ Besides the tests, CI checks that the dependencies install on Palmimo (Raspberry
 
 ## Notes
 
-- The manifest declares an icon (`thumbnail = "📸"`). If an older Portal refuses to install it with "unknown top-level key(s): ['thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
+- The manifest declares an icon (`thumbnail = "📸"`) and categories (`tags`). If an older Portal refuses to install it with "unknown top-level key(s): ['tags', 'thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
 - Anyone on the same LAN can see the photos (no login). Use `keep_hours` to delete them automatically, or delete `~/.local/share/<app ID>/photos/` after the event
 - Read the Palmimo DevKit [safety notes](https://github.com/Jizai-inc/palmimo-devkit#-safety) before running it. In particular, it walks backwards, so watch the edge of the table
 

@@ -54,13 +54,21 @@ def test_every_choice_and_flag_parses():
 
 
 def test_only_top_level_keys_the_released_portal_knows():
-    """実機の Portal（palmimo-devkit v0.1.5）が知っている項目に、アイコン（thumbnail）だけを足す。
+    """実機の Portal（palmimo-devkit v0.1.5）が知っている項目に、アイコン（thumbnail）とカテゴリー（tags）だけを足す。
 
-    thumbnail は v0.1.5 より後に追加された項目。Palmimo Apps のページのアイコンに要るので入れる
-    （仕様: 古い Portal で入れられなければ Portal を更新する）。tags は入れない。
+    どちらも v0.1.5 より後に追加された項目。Palmimo Apps のページに要るので入れる
+    （仕様: 古い Portal で入れられなければ Portal を更新する）。
     """
     released = {"schema", "name", "description", "command", "url", "devices", "env", "params"}
-    assert set(MANIFEST) <= released | {"thumbnail"}, set(MANIFEST) - released
+    assert set(MANIFEST) <= released | {"thumbnail", "tags"}, set(MANIFEST) - released
+
+
+def test_tags_follow_the_spec():
+    """仕様: 8 個まで、1〜32 文字、ドットなし、大文字小文字だけ違う重複なし。"""
+    tags = MANIFEST["tags"]
+    assert 1 <= len(tags) <= 8
+    assert all(1 <= len(t) <= 32 and "." not in t and t == t.strip() for t in tags)
+    assert len({t.lower() for t in tags}) == len(tags)
 
 
 def test_thumbnail_is_a_valid_emoji():
