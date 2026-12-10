@@ -1,6 +1,7 @@
 # 仕様: https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md
 schema = 1
 name = "cameraman"
+thumbnail = "📸"  # Palmimo Apps（apps.palmimo.dev）と Portal のアイコン
 description = "人が集まると構図を整え、全員が笑って目を開けた瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
 command = [
     "python", "main.py",

@@ -54,13 +54,20 @@ def test_every_choice_and_flag_parses():
 
 
 def test_only_top_level_keys_the_released_portal_knows():
-    """実機の Portal（palmimo-devkit v0.1.5）が知っている項目だけを使う。
+    """実機の Portal（palmimo-devkit v0.1.5）が知っている項目に、アイコン（thumbnail）だけを足す。
 
-    thumbnail と tags は v0.1.5 より後に追加された項目で、v0.1.5 の検証では
-    「知らない項目」として起動を拒まれる。
+    thumbnail は v0.1.5 より後に追加された項目。Palmimo Apps のページのアイコンに要るので入れる
+    （仕様: 古い Portal で入れられなければ Portal を更新する）。tags は入れない。
     """
     released = {"schema", "name", "description", "command", "url", "devices", "env", "params"}
-    assert set(MANIFEST) <= released, set(MANIFEST) - released
+    assert set(MANIFEST) <= released | {"thumbnail"}, set(MANIFEST) - released
+
+
+def test_thumbnail_is_a_valid_emoji():
+    """仕様: 絵文字は 1〜16 コードポイントで ASCII を含まない（画像の拡張子でもない）。"""
+    t = MANIFEST["thumbnail"]
+    assert 1 <= len(t) <= 16 and all(ord(c) > 127 for c in t)
+    assert not t.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
 
 
 def test_default_port_does_not_collide_with_the_devkit():

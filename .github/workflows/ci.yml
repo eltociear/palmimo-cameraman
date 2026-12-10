@@ -44,7 +44,12 @@ jobs:
           cd /tmp/devkit && python -c "
           from pathlib import Path
           from tools.manifest import load_manifest
-          m = load_manifest(Path('$GITHUB_WORKSPACE/palmimo.toml'))
+          import re, tempfile
+          src = Path('$GITHUB_WORKSPACE/palmimo.toml').read_text()
+          if '${{ matrix.ref }}' == 'v0.1.5':  # thumbnail は v0.1.5 の後に足された項目。それ以外を v0.1.5 で確かめる
+              src = re.sub(r'(?m)^thumbnail = .*\\n', '', src)
+          p = Path(tempfile.mkdtemp()) / 'palmimo.toml'; p.write_text(src)
+          m = load_manifest(p)
           print('OK', m.name, len(m.params), 'params')"
 
   # ロボット（Raspberry Pi 5）と同じ aarch64 Linux で、uv.lock どおりに入れて、ハードなしで動くところを全部通す

@@ -153,6 +153,7 @@ CI では、テストに加えて、Palmimo（Raspberry Pi 5, aarch64, Python 3.
 
 ## 注意
 
+- マニフェストにアイコン（`thumbnail = "📸"`）を入れています。古い Portal で「unknown top-level key(s): ['thumbnail']」と出て入れられないときは、Portal を更新してください（[仕様](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/ja/reference/app-manifest.md)）
 - 写真は同じ LAN の誰でも見られます（認証なし）。`keep_hours` で自動削除するか、イベントが終わったら `~/.local/share/<アプリID>/photos/` を消してください
 - 動かす前に Palmimo DevKit の[安全上の注意](https://github.com/Jizai-inc/palmimo-devkit#-safety)を読んでください。特に、後ろに下がるので机の端に注意してください
 
