@@ -1,0 +1,123 @@
+"""顔と笑顔の検出。
+
+1. OpenCV の YuNet で顔を探す（小さい顔・大人数に強い）
+2. 見つけた顔ごとに切り出して、MediaPipe FaceLandmarker の blendshapes で笑顔度を測る
+
+座標はすべてフレームに対する 0〜1 の正規化値で返す。ロボットの動きを決める側は
+ピクセル数を気にしなくていい。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import mediapipe as mp
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision as mp_vision
+
+MODELS = Path(__file__).parent / "models"
+YUNET_PATH = MODELS / "face_detection_yunet_2023mar.onnx"
+LANDMARKER_PATH = MODELS / "face_landmarker.task"
+
+
+@dataclass(frozen=True)
+class Face:
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    smile: float  # 0〜1。mouthSmileLeft/Right の平均。測れなかったら 0
+
+    @property
+    def cx(self) -> float:
+        return (self.x0 + self.x1) / 2
+
+    @property
+    def cy(self) -> float:
+        return (self.y0 + self.y1) / 2
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+
+@dataclass(frozen=True)
+class Group:
+    faces: list[Face]  # 左（画像の左 = ロボットから見て左）から順
+
+    def __len__(self) -> int:
+        return len(self.faces)
+
+    @property
+    def box(self) -> tuple[float, float, float, float]:
+        """全員の顔を囲む箱 (x0, y0, x1, y1)。"""
+        return (
+            min(f.x0 for f in self.faces),
+            min(f.y0 for f in self.faces),
+            max(f.x1 for f in self.faces),
+            max(f.y1 for f in self.faces),
+        )
+
+    @property
+    def min_smile(self) -> float:
+        return min((f.smile for f in self.faces), default=0.0)
+
+    @property
+    def mean_smile(self) -> float:
+        return sum(f.smile for f in self.faces) / len(self.faces) if self.faces else 0.0
+
+
+class FaceFinder:
+    def __init__(self, *, proc_width: int = 1296, score_threshold: float = 0.6) -> None:
+        self._proc_width = proc_width
+        self._yunet = cv2.FaceDetectorYN.create(str(YUNET_PATH), "", (320, 320), score_threshold, 0.3, 5000)
+        options = mp_vision.FaceLandmarkerOptions(
+            base_options=mp_python.BaseOptions(model_asset_path=str(LANDMARKER_PATH)),
+            running_mode=mp_vision.RunningMode.IMAGE,
+            num_faces=1,
+            min_face_detection_confidence=0.3,
+            min_face_presence_confidence=0.3,
+            output_face_blendshapes=True,
+        )
+        self._landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+
+    def close(self) -> None:
+        self._landmarker.close()
+
+    def find(self, frame, *, smiles: bool = True) -> Group:
+        """顔を探す。``smiles=False`` なら笑顔度は測らない（位置合わせ中は軽くしたい）。"""
+        h, w = frame.shape[:2]
+        scale = min(1.0, self._proc_width / w)
+        small = cv2.resize(frame, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1.0 else frame
+        sh, sw = small.shape[:2]
+        self._yunet.setInputSize((sw, sh))
+        _, dets = self._yunet.detect(small)
+
+        faces: list[Face] = []
+        for d in [] if dets is None else dets:
+            x, y, bw, bh = (float(v) for v in d[:4])
+            x0, y0, x1, y1 = x / sw, y / sh, (x + bw) / sw, (y + bh) / sh
+            smile = self._smile(frame, x0, y0, x1, y1) if smiles else 0.0
+            faces.append(Face(max(0.0, x0), max(0.0, y0), min(1.0, x1), min(1.0, y1), smile))
+        return Group(sorted(faces, key=lambda f: f.cx))
+
+    def _smile(self, frame, x0: float, y0: float, x1: float, y1: float) -> float:
+        """顔のまわりを広めに切り出して、笑顔度を測る。"""
+        h, w = frame.shape[:2]
+        mx, my = (x1 - x0) * 0.4, (y1 - y0) * 0.4
+        cx0, cy0 = int(max(0.0, x0 - mx) * w), int(max(0.0, y0 - my) * h)
+        cx1, cy1 = int(min(1.0, x1 + mx) * w), int(min(1.0, y1 + my) * h)
+        crop = frame[cy0:cy1, cx0:cx1]
+        if crop.size == 0:
+            return 0.0
+        if crop.shape[1] < 256:  # 小さすぎる顔は拡大してから
+            k = 256 / crop.shape[1]
+            crop = cv2.resize(crop, (256, round(crop.shape[0] * k)), interpolation=cv2.INTER_CUBIC)
+        rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        result = self._landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+        if not result.face_blendshapes:
+            return 0.0
+        scores = {c.category_name: c.score for c in result.face_blendshapes[0]}
+        return (scores.get("mouthSmileLeft", 0.0) + scores.get("mouthSmileRight", 0.0)) / 2

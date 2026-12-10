@@ -1,0 +1,59 @@
+# 仕様: https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md
+schema = 1
+name = "cameraman"
+description = "人が集まると構図を整え、全員が笑った瞬間に集合写真を撮ります。写真は同じ Wi-Fi のスマホから見られます。"
+thumbnail = "📸"
+tags = ["camera", "photo"]
+command = [
+    "python", "main.py",
+    "--host", "{host}",
+    "--port", "{port}",
+    "--min-people", "{min_people}",
+    "--max-back-steps", "{max_back_steps}",
+    "--smile-threshold", "{smile_threshold}",
+    "--smile-timeout", "{smile_timeout}",
+    "--resolution", "{resolution}",
+]
+url = "http://{host}:{port}/"
+devices = ["motor_display", "camera", "audio"]
+
+[params.port]
+type = "int"
+default = 8080
+min = 1024
+max = 65535
+description = "写真ギャラリーのポート"
+
+[params.min_people]
+type = "int"
+default = 1
+min = 1
+max = 20
+description = "この人数以上の顔が映ったら撮影を始める"
+
+[params.max_back_steps]
+type = "int"
+default = 3
+min = 0
+max = 8
+description = "全員を入れるために後ろへ下がる最大回数（1 回約 1 秒）。机から落ちないように置き場所に合わせる"
+
+[params.smile_threshold]
+type = "float"
+default = 0.5
+min = 0.1
+max = 0.95
+description = "全員の笑顔度がこれを超えたらシャッターを切る（0〜1）"
+
+[params.smile_timeout]
+type = "int"
+default = 8
+min = 2
+max = 30
+description = "カウントダウンのあと、笑顔を待つ最大秒数"
+
+[params.resolution]
+type = "enum"
+choices = ["full", "half"]
+default = "full"
+description = "写真の解像度（full = 2592x1944, half = 1296x972）"
