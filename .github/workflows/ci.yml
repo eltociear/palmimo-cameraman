@@ -60,3 +60,14 @@ jobs:
       # libEGL / libGLESv2 を入れた機械: 表情モデルまで本当に動くこと
       - run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgles2
       - run: uv run python scripts/smoke_robot_env.py --require-expressions
+      # main.py を SDK の本物の Palmimo（サーボとカメラだけ偽物）で通しで動かす
+      - name: rig - check mode
+        run: uv run python scripts/rig.py --mode check --seconds 60
+      - name: rig - nobody there (scan, barker, park)
+        run: uv run python scripts/rig.py --mode run --seconds 40 -- --barker-interval 15
+      - name: rig - three people, pose shots
+        run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-8,0,8 --mode run --seconds 70 --expect-photos 2 -- --shots 2
+      - name: rig - neck stuck
+        run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-8,0,8 --stuck-neck --mode run --seconds 50 --expect-photos 1 -- --shots 1
+      - name: rig - group off to the side
+        run: uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=40,48 --mode run --seconds 70 --expect-photos 1 -- --shots 1 --max-back-steps 0

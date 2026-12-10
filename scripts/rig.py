@@ -193,6 +193,7 @@ def main_rig() -> None:
     ap.add_argument("--face", type=Path, help="顔の画像（--people と使う）")
     ap.add_argument("--people", help="人の角度（例: -10,0,10）。首の向きで景色が動くカメラになる")
     ap.add_argument("--stuck-neck", action="store_true", help="首が動かない故障をまねる")
+    ap.add_argument("--expect-photos", type=int, default=None, help="少なくともこの枚数を撮っていなければ失敗")
     ap.add_argument("rest", nargs="*")
     a = ap.parse_args()
 
@@ -237,6 +238,9 @@ def main_rig() -> None:
           f"つながったまま: {driver.is_connected}、写真 {len(photos)} 枚: {[p.name for p in photos]}", flush=True)
     assert not driver.is_connected, "park でサーボを放していない"
     assert driver.writes > 0, "サーボに一度も書いていない"
+    if a.expect_photos is not None:
+        assert len(photos) >= a.expect_photos, f"写真が {len(photos)} 枚（{a.expect_photos} 枚は撮れるはず）"
+    print("[rig] OK", flush=True)
 
 
 if __name__ == "__main__":
