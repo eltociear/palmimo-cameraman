@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import time
 from pathlib import Path
 
@@ -46,21 +48,42 @@ def stamp(frame, text: str):
 
 
 THUMB_WIDTH = 480
+LOW_DISK_MB = 300  # これを切ったら警告
+FULL_DISK_MB = 50  # これを切ったら保存しない
+NAME = re.compile(r"^(\d{4,6})-(\d{8}-\d{6}|photo)\.jpg$")
+
+
+def clock_ok() -> bool:
+    """時計が合っていそうか。ネットにつながらない会場だと Pi の時計がずれていることがある。"""
+    return time.localtime().tm_year >= 2025
+
+
+def date_label() -> str:
+    """写真に入れる文字。時計が怪しければ日付は入れない（「1970.01.01」と入れないため）。"""
+    return time.strftime("Palmimo  %Y.%m.%d") if clock_ok() else "Palmimo"
+
+
+def sort_key(path: Path) -> int:
+    """撮った順。名前の先頭の通し番号で並べる（時計がずれていても順番が崩れない）。"""
+    m = NAME.match(path.name)
+    return int(m[1]) if m else -1
+
+
+def free_mb(photo_dir: Path) -> float:
+    return shutil.disk_usage(photo_dir).free / 1e6
 
 
 def save(frame, photo_dir: Path) -> Path:
     """重ならない名前で、書き終わってから見えるように保存する（ギャラリーが書きかけを配らない）。
 
+    名前は「通し番号-日時.jpg」。時計がずれていても通し番号で撮った順に並ぶ。
     一覧用の小さいサムネイルも ``thumbs/`` に作る。スマホで一覧を開くたびに
     何枚もの 5MP 写真を読み込ませないため。
     """
     photo_dir.mkdir(parents=True, exist_ok=True)
-    base = time.strftime("%Y%m%d-%H%M%S")
-    path = photo_dir / f"{base}.jpg"
-    n = 2
-    while path.exists():
-        path = photo_dir / f"{base}-{n}.jpg"
-        n += 1
+    seq = max((sort_key(p) for p in photo_dir.glob("*.jpg")), default=0) + 1
+    when = time.strftime("%Y%m%d-%H%M%S") if clock_ok() else "photo"
+    path = photo_dir / f"{max(seq, 1):04d}-{when}.jpg"
     _write_jpeg(_small(frame, THUMB_WIDTH), thumb_path(path), 80)  # 先にサムネイル。一覧に出た時点で必ずある
     _write_jpeg(frame, path, 92)
     return path

@@ -93,7 +93,7 @@ class FaceFinder:
         options = mp_vision.FaceLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=str(LANDMARKER_PATH)),
             running_mode=mp_vision.RunningMode.IMAGE,
-            num_faces=1,
+            num_faces=3,  # 切り出しにとなりの人が入ることがある。真ん中の顔を選ぶ
             min_face_detection_confidence=0.3,
             min_face_presence_confidence=0.3,
             output_face_blendshapes=True,
@@ -136,7 +136,18 @@ class FaceFinder:
         result = self._landmarker.detect(self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb))
         if not result.face_blendshapes:
             return 0.0, 0.0
-        s = {c.category_name: c.score for c in result.face_blendshapes[0]}
+        # 切り出しの中の、検出した顔の位置（＝真ん中あたり）にいちばん近い顔
+        tx = ((x0 + x1) / 2 * w - cx0) / max(1, cx1 - cx0)
+        ty = ((y0 + y1) / 2 * h - cy0) / max(1, cy1 - cy0)
+
+        def off(i: int) -> float:
+            pts = result.face_landmarks[i]
+            mx = sum(q.x for q in pts) / len(pts)
+            my = sum(q.y for q in pts) / len(pts)
+            return (mx - tx) ** 2 + (my - ty) ** 2
+
+        best = min(range(len(result.face_blendshapes)), key=off) if result.face_landmarks else 0
+        s = {c.category_name: c.score for c in result.face_blendshapes[best]}
         smile = (s.get("mouthSmileLeft", 0.0) + s.get("mouthSmileRight", 0.0)) / 2
         blink = max(s.get("eyeBlinkLeft", 0.0), s.get("eyeBlinkRight", 0.0))
         return smile, blink

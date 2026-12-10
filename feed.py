@@ -28,7 +28,10 @@ class FrameFeed:
         self._camera.start_drain()
 
     def stop(self) -> None:
-        self._camera.stop_drain()
+        try:
+            self._camera.stop_drain()
+        except Exception:  # 片付けの途中。カメラがもう閉じていても止まればよい
+            pass
 
     def _on_frame(self, frame, ts: float) -> None:
         with self._cond:

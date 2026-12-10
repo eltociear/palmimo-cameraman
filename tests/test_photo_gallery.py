@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import socket
 import urllib.error
 import urllib.request
@@ -155,3 +156,68 @@ def test_gallery_refuses_everything_else(server, path):
     with pytest.raises(urllib.error.HTTPError) as e:
         get(server + path)
     assert e.value.code == 404
+
+
+def test_names_keep_order_even_when_the_clock_is_wrong(tmp_path, monkeypatch):
+    import time as _time
+
+    a = photo.save(noisy(), tmp_path)
+    real = _time.localtime
+    monkeypatch.setattr(photo.time, "localtime", lambda *x: real(0))  # 1970 年に戻った
+    b = photo.save(noisy(), tmp_path)
+    assert b.name.startswith("0002-photo") and photo.date_label() == "Palmimo"
+    assert sorted(tmp_path.glob("*.jpg"), key=photo.sort_key, reverse=True)[0] == b
+    assert a.name.startswith("0001-")
+
+
+def test_full_disk_skips_saving(tmp_path, monkeypatch):
+    from cameraman import Cameraman
+    from tests.sim import Person, World, args
+
+    w = World([Person(0)])
+    m = Cameraman(w, w, w, tmp_path, args(), clock=w.clock)
+    m.compose()
+    monkeypatch.setattr(photo, "free_mb", lambda d: 10.0)
+    assert m.shoot() is None
+    assert not list(tmp_path.glob("*.jpg")) and any("いっぱい" in s for s in w.said)
+
+
+def test_qr_text_is_printable():
+    from gallery import qr_text
+
+    text = qr_text("http://192.168.0.42:8080/")
+    assert text.count("\n") > 10 and "█" in text
+
+
+def test_head_is_refused(server):
+    req = urllib.request.Request(server + "/photos.json", method="HEAD")
+    try:
+        urllib.request.urlopen(req, timeout=5)
+        raise AssertionError("HEAD が通った")
+    except urllib.error.HTTPError as e:
+        assert e.code == 405
+
+
+def test_qr_and_url_follow_the_address_the_page_was_opened_with(server):
+    req = urllib.request.Request(server + "/", headers={"Host": "10.1.2.3:8080"})
+    page = urllib.request.urlopen(req, timeout=5).read().decode()
+    assert "http://10.1.2.3:8080/" in page
+    bad = urllib.request.Request(server + "/", headers={"Host": "<script>x"})
+    assert "<script>x" not in urllib.request.urlopen(bad, timeout=5).read().decode()
+
+
+def test_silent_client_does_not_hold_a_thread_forever(server, monkeypatch):
+    import socket as _s
+    from urllib.parse import urlparse
+
+    import gallery
+
+    monkeypatch.setattr(gallery._Handler, "timeout", 1)
+
+    u = urlparse(server)
+    c = _s.create_connection((u.hostname, u.port))
+    c.settimeout(30)
+    t0 = time.monotonic()
+    assert c.recv(10) == b""  # 何も送らない相手は、サーバー側のタイムアウトで切られる
+    assert time.monotonic() - t0 < 10
+    c.close()

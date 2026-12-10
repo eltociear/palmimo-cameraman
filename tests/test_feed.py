@@ -98,3 +98,13 @@ def test_self_check_reports_fps_and_detection_time():
         feed.stop()
     assert 5 < diag["camera_fps"] < 30 and diag["frame"] == "64x48" and diag["detect_ms"] >= 10
     assert monitor.snapshot()["diagnostics"] == diag
+
+
+def test_connect_hints_cover_the_usual_suspects():
+    import palmimo_sdk as sdk
+
+    import main
+
+    assert "AC アダプタ" in main.connect_hint(sdk.PortDetectionError("no port"))
+    assert "ほかのアプリ" in main.connect_hint(sdk.ResourceBusyError.__new__(sdk.ResourceBusyError))
+    assert main.connect_hint(ValueError("x")) is None

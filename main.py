@@ -19,8 +19,8 @@ from pathlib import Path
 from calibration import Calibration
 from cameraman import Cameraman
 from feed import FrameFeed
-from gallery import page_url, serve
-from photo import purge
+from gallery import page_url, qr_text, serve
+from photo import LOW_DISK_MB, clock_ok, free_mb, purge
 from status import Monitor
 
 logger = logging.getLogger("cameraman")
@@ -68,6 +68,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def connect_hint(error: BaseException) -> str | None:
+    """起動時につながらなかったときの、会場で次にやること。"""
+    import palmimo_sdk as sdk
+
+    hints = [
+        (getattr(sdk, "ResourceBusyError", ()), "ほかのアプリがカメラやサーボを使っています。Portal でほかのアプリを停止してから起動してください"),
+        (getattr(sdk, "PortDetectionError", ()), "サーボがつながっていません。AC アダプタと USB ケーブルを確かめてください"),
+        (getattr(sdk, "DynamixelConnectTimeoutError", ()), "サーボが応答しません。AC アダプタをいったん抜いて挿し直してください"),
+        (getattr(sdk, "FaceDisplayError", ()), "顔のディスプレイがつながっていません。USB ケーブルを確かめてください"),
+        (getattr(sdk, "WakeAbortedError", ()), "起き上がる途中で止まりました。脚や首が何かに引っかかっていないか確かめてください"),
+    ]
+    for kind, hint in hints:
+        if kind and isinstance(error, kind):
+            return hint
+    return None
+
+
 def self_check(feed: FrameFeed, finder, monitor: Monitor) -> dict:
     """起動時に、カメラの速さと顔検出にかかる時間を測ってログに出す（会場で重さを判断するため）。"""
     fps = feed.measure_fps(2.0)
@@ -106,6 +123,11 @@ def main(argv: list[str] | None = None) -> None:
         url = page_url(args.host, args.port)
         server = serve(photo_dir, args.port, url, monitor)
         logger.info("ギャラリー: %s  （写真の保存先: %s）", url, photo_dir)
+        logger.info("スマホでこの QR コードを読むとギャラリーが開きます:\n%s", qr_text(url))
+        if free_mb(photo_dir) < LOW_DISK_MB:
+            logger.warning("空き容量が %.0f MB しかありません。古い写真を消すか keep_hours を設定してください", free_mb(photo_dir))
+        if not clock_ok():
+            logger.warning("時計が合っていないようです（%s）。写真の日付は入れません", time.strftime("%Y-%m-%d"))
     else:
         args.barker_interval = 0  # 測っている間は呼び込まない
 
@@ -118,7 +140,13 @@ def main(argv: list[str] | None = None) -> None:
     stop = shutdown.StopRequest()
     with shutdown.interrupt_on_signals(stop):  # Portal の「停止」(SIGTERM) でも finally まで届く
         try:
-            robot.connect()
+            try:
+                robot.connect()
+            except Exception as e:
+                hint = connect_hint(e)
+                if hint:
+                    logger.error("起動できませんでした: %s（%s）", hint, e)
+                raise
             feed.start()
             self_check(feed, finder, monitor)
             man = Cameraman(robot, feed, finder, photo_dir, args, cal, monitor=monitor)
@@ -135,11 +163,15 @@ def main(argv: list[str] | None = None) -> None:
         except KeyboardInterrupt:
             logger.info("停止します")
         finally:
-            feed.stop()
-            shutdown.park(robot)  # 待機姿勢に戻してトルクを抜く
-            finder.close()
-            if server is not None:
-                server.shutdown()
+            # いちばん先にトルクを抜く。park は 2 回目の「停止」も無視して最後まで走るが、
+            # その前に時間のかかる片付け（カメラの読み終わり待ちなど）を置くと、そこで
+            # 2 回目の停止を受けてトルクが入ったまま終わる。カメラは disconnect が閉じる
+            shutdown.park(robot)
+            with shutdown.signals_ignored():
+                feed.stop()
+                finder.close()
+                if server is not None:
+                    server.shutdown()
 
 
 if __name__ == "__main__":

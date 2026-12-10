@@ -22,6 +22,20 @@ class Person:
     smile: float = 0.9
     blink: float = 0.0  # 目つぶり度。blink_until までこの値
     blink_until: float = 0.0
+    blink_fn: object = None  # world -> 目つぶり度。あればこちらを使う（「チーズの瞬間だけ」など）
+
+
+class Speech:
+    """SpeechHandle の代わり。止められたら（stop_speech）その時点で終わる。"""
+
+    def __init__(self, world, end):
+        self.world, self.end = world, end
+
+    def is_alive(self):
+        return self.world.t < min(self.end, self.world._speech_end)
+
+    def join(self, timeout=None):
+        self.world.t = max(self.world.t, min(self.end, self.world._speech_end))
 
 
 @dataclass
@@ -50,6 +64,8 @@ class World:
     faces_shown: list[str] = field(default_factory=list)
     fresh_calls: list[int] = field(default_factory=list)
     pending_trips: list[str] = field(default_factory=list)
+    stopped_speech: int = 0
+    _speech_end: float = 0.0
 
     # ---- 時計 ----
     def clock(self) -> float:
@@ -57,8 +73,15 @@ class World:
 
     # ---- Palmimo の代わり ----
     def say(self, text):
+        """話すのに 1 文字 0.1 秒かかる。前のセリフが終わってから話し始める（本物の Speaker と同じ順番待ち）。"""
         self.said.append(text)
-        return None
+        start = max(self.t, self._speech_end)
+        self._speech_end = start + 0.1 * len(text)
+        return Speech(self, self._speech_end)
+
+    def stop_speech(self):
+        self._speech_end = self.t
+        self.stopped_speech += 1
 
     def set_expression(self, name):
         self.faces_shown.append(name)
@@ -132,7 +155,7 @@ class World:
             y1 = 0.5 + (v + half * 1.2 - view_v) / self.vfov
             if x0 < 0 or x1 > 1 or y0 < 0 or y1 > 1:
                 continue  # 見切れた顔は見つからない
-            blink = p.blink if self.t < p.blink_until else 0.0
+            blink = p.blink_fn(self) if p.blink_fn else (p.blink if self.t < p.blink_until else 0.0)
             faces.append(Face(x0, y0, x1, y1, p.smile if expressions else 0.0, blink if expressions else 0.0))
         return Group(sorted(faces, key=lambda f: f.cx))
 

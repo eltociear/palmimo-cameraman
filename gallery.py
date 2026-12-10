@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import functools
 import html
 import io
 import json
@@ -24,9 +25,10 @@ from pathlib import Path
 
 import segno
 
+from photo import sort_key
 from status import Monitor
 
-PHOTO_NAME = re.compile(r"^/(thumbs/)?[0-9]{8}-[0-9]{6}(-[0-9]+)?\.jpg$")
+PHOTO_NAME = re.compile(r"^/(thumbs/)?[0-9]{4,6}-([0-9]{8}-[0-9]{6}|photo)\.jpg$")
 LIVE_FPS = 5
 
 PAGE = """<!doctype html>
@@ -122,24 +124,49 @@ def page_url(host: str, port: int) -> str:
     return f"http://{ip or host}:{port}/"
 
 
+HOST_HEADER = re.compile(r"^[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
+
+
+@functools.lru_cache(maxsize=8)
+def _qr_cached(url: str) -> bytes:
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=4, border=1)  # 単体の .svg として配る（xmlns 付き）
+    return buf.getvalue()
+
+
 class _Handler(SimpleHTTPRequestHandler):
     url = ""
-    qr_svg = b""
+    # 寝てしまったスマホや、つないだまま何も送らない相手でスレッドが埋まらないように
+    timeout = 15
     monitor: Monitor | None = None
     stopping: threading.Event = threading.Event()
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.send_error(405)  # GET の決まった道すじ以外では、ファイルの有無も教えない
+
+    def page_address(self) -> str:
+        """QR に入れる URL。このページを開けた住所（Host）はその LAN で届くので、それを優先する。
+
+        起動時に調べた IP は、Wi-Fi が後からつながったり、Pi が自分でアクセスポイントに
+        なっていたりすると、スマホから届かないことがある。
+        """
+        host = self.headers.get("Host", "")
+        if HOST_HEADER.match(host) and not host.split(":")[0] in ("localhost", "127.0.0.1"):
+            return f"http://{host}/"
+        return self.url
 
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            return self._send(PAGE.replace("__URL__", html.escape(self.url)).encode(), "text/html; charset=utf-8")
+            return self._send(PAGE.replace("__URL__", html.escape(self.page_address())).encode(), "text/html; charset=utf-8")
         if path == "/photos.json":
-            names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), reverse=True)]
+            names = [p.name for p in sorted(Path(self.directory).glob("*.jpg"), key=sort_key, reverse=True)]
             return self._send(json.dumps(names).encode(), "application/json")
         if path == "/status.json":
             data = self.monitor.snapshot() if self.monitor else {}
             return self._send(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
         if path == "/qr.svg":
-            return self._send(self.qr_svg, "image/svg+xml")
+            return self._send(_qr_cached(self.page_address()), "image/svg+xml")
         if path == "/live.mjpg":
             return self._live()
         if not PHOTO_NAME.match(path):
@@ -205,12 +232,17 @@ class Gallery(ThreadingHTTPServer):
         self.server_close()
 
 
+def qr_text(url: str) -> str:
+    """ログ画面に出せる文字の QR コード（Portal のログを見せれば、最初の 1 人も読み取れる）。"""
+    buf = io.StringIO()
+    segno.make(url, error="m").terminal(out=buf, compact=True)
+    return buf.getvalue()
+
+
 def serve(photo_dir: Path, port: int, url: str, monitor: Monitor | None = None) -> Gallery:
     photo_dir.mkdir(parents=True, exist_ok=True)
-    buf = io.BytesIO()
-    segno.make(url, error="m").save(buf, kind="svg", scale=4, border=1)  # 単体の .svg として配る（xmlns 付き）
     stopping = threading.Event()
-    handler = type("Handler", (_Handler,), {"url": url, "qr_svg": buf.getvalue(), "monitor": monitor, "stopping": stopping})
+    handler = type("Handler", (_Handler,), {"url": url, "monitor": monitor, "stopping": stopping})
     server = Gallery(("0.0.0.0", port), partial(handler, directory=str(photo_dir)), stopping)
     threading.Thread(target=server.serve_forever, name="gallery", daemon=True).start()
     return server

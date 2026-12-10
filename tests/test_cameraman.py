@@ -86,23 +86,51 @@ def test_shoot_saves_best_photo(tmp_path):
     assert not list(tmp_path.glob("*.part"))
 
 
+def cheeses(w: World) -> int:
+    return sum("チーズ" in x for x in w.said)
+
+
+def at_shutter(w: World) -> bool:
+    """いま「はい、チーズ！」の直後（シャッターを切っている最中）か。"""
+    return bool(w.said) and "チーズ" in w.said[-1]
+
+
 def test_retakes_when_someone_blinks(tmp_path):
-    w = World([Person(-5), Person(5, blink=0.9, blink_until=1e9)])
+    # 1 回目の「チーズ」の瞬間だけ目をつぶる
+    w = World([Person(-5), Person(5, blink_fn=lambda w: 0.95 if at_shutter(w) and cheeses(w) == 1 else 0.05)])
     m = make(w, tmp_path, max_retakes=1)
     m.compose()
-    w.people[1].blink_until = w.t + 2.5  # 1 枚目の間だけ目をつぶる（笑顔待ちが時間切れになるまで）
     shot = m.shoot()
     assert any("目をつぶっちゃった" in s for s in w.said)
     assert shot.group.closed_eyes == 0
 
 
 def test_does_not_retake_forever(tmp_path):
-    w = World([Person(-5), Person(5, blink=0.9, blink_until=1e9)])
+    # 毎回「チーズ」の瞬間に目をつぶる人
+    w = World([Person(-5), Person(5, blink_fn=lambda w: 0.95 if at_shutter(w) else 0.05)])
     m = make(w, tmp_path, max_retakes=2)
     m.compose()
     shot = m.shoot()
     assert sum("目をつぶっちゃった" in s for s in w.said) == 2
     assert shot is not None  # 最後は一番ましな 1 枚を残す
+
+
+def test_squinting_smiler_is_not_a_blink(tmp_path):
+    """笑うと目が細くなる人（ふだんから eyeBlink が高い）は、目つぶり扱いしない。"""
+    w = World([Person(-5), Person(5, blink=0.6, blink_until=1e9)])
+    m = make(w, tmp_path, max_retakes=1)
+    m.compose()
+    shot = m.shoot()
+    assert not any("目をつぶっちゃった" in s for s in w.said)
+    assert shot.group.closed_eyes == 0
+
+
+def test_squinting_smiler_who_really_blinks_is_caught(tmp_path):
+    w = World([Person(-5), Person(5, blink_fn=lambda w: 0.98 if at_shutter(w) and cheeses(w) == 1 else 0.6)])
+    m = make(w, tmp_path, max_retakes=1)
+    m.compose()
+    m.shoot()
+    assert any("目をつぶっちゃった" in s for s in w.said)
 
 
 def test_nags_for_smiles_without_blocking(tmp_path):
@@ -208,3 +236,122 @@ def _row(*xs, w=0.05):
 def test_spacing_advice(xs, expect):
     advice = Cameraman.spacing_advice(_row(*xs))
     assert (advice is None) if expect is None else (expect in advice)
+
+
+def test_chatter_is_dropped_instead_of_piling_up(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    m.say("いきますよー！", wait=False)  # まだ話している
+    assert not m.chat("ちょっと暗いですね")
+    assert "ちょっと暗いですね" not in w.said
+    w.t += 5
+    assert m.chat("ちょっと暗いですね")
+
+
+def test_cheese_cuts_off_chatter(tmp_path):
+    w = World([Person(0, smile=0.1)])
+    m = make(w, tmp_path, smile_timeout=1.0)
+    m.compose()
+    m.shoot()
+    assert w.stopped_speech >= 1  # 「もっと笑って」の途中でもチーズを優先
+
+
+def test_same_advice_is_given_at_most_twice(tmp_path):
+    w = World([Person(-30), Person(0), Person(5)])  # 左の人がずっと離れたまま
+    m = make(w, tmp_path, compose_timeout=60)
+    m.compose()
+    assert 1 <= sum("向かって左の方" in s for s in w.said) <= 2
+
+
+def test_one_missed_detection_does_not_restart_the_trigger(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    orig = w.find
+    calls = {"n": 0}
+
+    def flicker(frame, **kw):  # 3 回に 1 回見失う
+        calls["n"] += 1
+        return orig(frame, **kw) if calls["n"] % 3 else type(orig(frame, **kw))([])
+
+    w.find = flicker
+    m.wait_for_people()
+    assert w.t < 4.0  # ゆらぎで延々と待たない
+
+
+def test_count_people_tolerates_fov_error_but_keeps_huddled_people_apart():
+    from cameraman import count_people
+
+    # 同じ 3 人を、画角が 15% ずれた見込みで左右から見た（同じ人が 3° ずれる）
+    seen = [(c - 2.3, c + 2.3) for c in (-10, 0, 10)] + [(c + 3.0 - 2.3, c + 3.0 + 2.3) for c in (-10, 0, 10)]
+    assert count_people(seen) == 3
+    # 頬を寄せて並んだ 2 人（中心が顔幅の 1.1 倍）
+    assert count_people([(0, 4.6), (5.1, 9.7)]) == 2
+
+
+def test_calibration_starts_with_one_person_even_when_min_people_is_higher(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path, min_people=3, mode="calibrate")
+    m.calibrate()  # 1 人で始まって終わる（待ち続けない）
+
+
+def test_stop_during_calibration_does_not_move_afterwards(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+
+    def stopped_midway(where):
+        m.point(12.0, 0.0)
+        raise KeyboardInterrupt  # Portal の「停止」
+
+    m._measure = stopped_midway
+    moves = len(w.moves)
+    try:
+        m.calibrate()
+        raise AssertionError("停止が握りつぶされた")
+    except KeyboardInterrupt:
+        pass
+    assert w.yaw != 0.0 and len(w.moves) == moves  # 首も脚も、もう動かさない（片付けは park に任せる）
+
+
+def test_stop_during_rotation_measurement_does_not_turn_back(tmp_path):
+    from calibration import Calibration
+
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    calls = {"n": 0}
+
+    def where():
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise KeyboardInterrupt
+        return 0.5, 0.5
+
+    try:
+        m._measure_rotation(Calibration(), where)
+    except KeyboardInterrupt:
+        pass
+    assert w.moves == ["rotate_right"]
+
+
+def test_go_home_walks_back_before_turning(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    m.backs, m.body = 2, 90.0
+    m.go_home()
+    assert m.backs == 0 and abs(m.body) < 7.0  # 2 秒ずつ分けて 90° 戻る（行ったり来たりしない）
+    assert len(w.moves) <= 5
+    assert w.moves[:2] == ["forward", "forward"] and w.moves[2] == "rotate_left"
+
+
+def test_gesture_trip_does_not_disable_legs(tmp_path):
+    w = World([Person(0)], trip_on="clap")
+    m = make(w, tmp_path)
+    m.walk("clap", 1.0)
+    assert m.legs_ok
+
+
+def test_trip_from_before_a_walk_is_not_blamed_on_the_legs(tmp_path):
+    w = World([Person(0)])
+    m = make(w, tmp_path)
+    w.pending_trips.append("rail sag while idle")
+    assert m.walk("backward")
+    assert m.legs_ok
