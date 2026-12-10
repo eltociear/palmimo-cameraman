@@ -46,3 +46,13 @@ jobs:
           from tools.manifest import load_manifest
           m = load_manifest(Path('$GITHUB_WORKSPACE/palmimo.toml'))
           print('OK', m.name, len(m.params), 'params')"
+
+  # ロボット（Raspberry Pi 5）と同じ aarch64 Linux で、uv.lock どおりに入れて、ハードなしで動くところを全部通す
+  robot-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+      - run: uv run python scripts/smoke_robot_env.py
