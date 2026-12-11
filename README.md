@@ -1,177 +1,180 @@
-# 📸 カメラマン Palmimo
+# 📸 Cameraman Palmimo
 
-**日本語** | [English](README.en.md)
+[日本語](README.ja.md) | **English**
 
-![カメラマン Palmimo: 人を見つけて、首を振って全員を入れて、みんなが笑ったらパシャリ](docs/hero-ja.png)
+![Cameraman Palmimo: finds people, frames everyone with its head, and shoots when the whole group smiles](docs/hero-en.png)
 
-Palmimo が集合写真のカメラマンになる [Palmimo Portal](https://github.com/Jizai-inc/palmimo-app-template) 用アプリです。
+A [Palmimo Portal](https://github.com/Jizai-inc/palmimo-app-template) app that turns Palmimo into a group-photo cameraman.
 
-![1 組を撮る流れ: 呼び込み → 見渡す → 構図合わせ → 撮影 → ポーズ撮り → ギャラリー](docs/flow-ja.png)
+> Palmimo speaks Japanese, and the photo gallery is in Japanese too. Every spoken line is in `lines.py`, so you can rewrite them in one place.
 
-1. **呼び込み**: 誰もいないときは、見回しながら「記念写真いかがですかー！」と手を振ります
-2. **見渡す**: 人が 1.5 秒以上映り続けたら、首を左右に振ってグループ全体を見渡し、人数と広がりを数えます。画面の端で見切れた人も取りこぼしません
-3. **構図合わせ**: ふだんは**歩かずに首（カメラ）だけ**で真ん中に合わせます。入りきらなければ「ちょっとだけ後ろに下がってー！」「ぎゅーっと寄ってー！」とお願いします。お客さんが「**歩いて撮って**」と言ったときだけ（`OPENAI_API_KEY` があるとき）、その組は全員が入るまで後ろに下がり、体ごと回って合わせます（[歩いて撮る](#歩いて撮る)）。端の 1 人が離れていれば「向かって左の方」、全員がばらけていれば「みなさん、ぎゅっと」と声をかけます
-4. **撮影**: 表情を変えながら「さん、にー、いち」とカウントダウンし、全員が笑って目を開けるのを待ちます。「はい、チーズ！」と言っている間も撮り続け、**全員写っている → 誰も目をつぶっていない → 笑顔 → ブレていない** の順で一番良い 1 枚を選びます
-5. **撮り直し**: 目をつぶった人や写らなかった人がいれば「もう一枚！」と撮り直します
-6. **片付け**: 写真をギャラリーに出して拍手し、「写真は、ギャラリーのQRコードからスマホで見てね！」と案内します。歩いた組なら、回った向きと下がった距離を元に戻します。撮った組がいなくなるまで次の撮影は始めません
+![How one party is shot: call out → survey → frame → shoot → pose shot → gallery](docs/flow-en.png)
 
-### うまくいかないとき
+1. **Call out**: When nobody is around, it looks around, waves, and calls out "Group photo, anyone?"
+2. **Survey**: Once someone has stayed in view for 1.5 seconds, it turns its head left and right to see the whole group and count how many people there are and how far they spread. People cut off at the edge of the frame are still counted
+3. **Frame**: By default it **doesn't walk; it centers the group by moving only its head (the camera)**. If not everyone fits, it asks people to step back a little or squeeze in. Only when a guest says "**歩いて撮って**" ("walk and take the photo", with `OPENAI_API_KEY` set) does it step back until everyone fits and turn its whole body for that party (see [Walking to frame](#walking-to-frame)). If one person at the edge is standing apart, it says "the person on the left…"; if everyone is spread out, it says "everyone, squeeze in"
+4. **Shoot**: It counts down "3, 2, 1" while changing expressions, and waits until everyone smiles with their eyes open. It keeps shooting while it says "Say cheese!", then keeps the best frame in this order: **everyone in the picture → nobody blinking → smiles → no blur**
+5. **Retake**: If someone blinked or was left out, it says "One more!" and shoots again
+6. **Wrap up**: It puts the photo in the gallery, claps, and tells people to view the photos from the gallery's QR code. If it walked for that party, it undoes the turn and the steps it took. It won't start the next shoot until the party it just photographed has left
 
-- **脚に負担がかかったら**（SDK の過負荷・電圧低下の保護が働いたら）、その回はもう歩かずに今の場所から撮ります。元の位置に戻れなかった分は覚えておき、次の回に下がれる回数から差し引きます（机から落ちない側に倒します）
-- **首が熱で休憩中なら**、左右の向きは体ごと回して合わせます
-- **予期しないエラー**が起きても、その回だけあきらめて立て直し、次のお客さんを待ちます（3 回続いたら止まります）
-- **カメラが映らない**ときは声で知らせます
-- 首や体を動かした直後のフレームは 1 枚読み捨てます（動いている間に露光したブレた画像で判断しないため）
-- **起動できないとき**は、Portal のログに次にやることを出します（ほかのアプリがカメラを使っている、サーボの電源・USB、顔のディスプレイなど）
-- **保存先がいっぱい**なら撮らずに声で知らせます（起動時にも空きが 300 MB を切っていれば警告）
-- **時計が合っていない**会場（ネットなし）でも、写真は撮った順に並びます。日付が怪しいときは写真に日付を入れません
-- **「停止」を押したら**、真っ先にサーボのトルクを抜きます。キャリブレーションの途中でも、その後は首も脚も動かしません
+### When things go wrong
 
-### 人のほうを向く
+- **If the legs are under strain** (the SDK's overload or low-voltage protection kicks in), it stops walking for that round and shoots from where it is. It remembers how far it failed to get back and takes that off the number of steps it may take next round (erring on the side of not falling off the table)
+- **If the neck is resting because it got hot**, it turns its whole body to aim left and right
+- **If an unexpected error happens**, it gives up on that round only, recovers, and waits for the next guests (it stops after 3 in a row)
+- **If the camera shows nothing**, it says so out loud
+- Right after moving its head or body, it throws away one frame (so it never judges from a frame exposed while moving)
+- **If it can't start**, it writes what to do next in the Portal log (another app is using the camera, servo power or USB, the face display, and so on)
+- **If storage is full**, it says so instead of shooting (it also warns at startup when less than 300 MB is free)
+- **At venues where the clock is wrong** (no network), photos still line up in the order they were taken. When the date looks wrong, no date is printed on the photo
+- **When you press "Stop"**, it cuts servo torque first. Even in the middle of calibration, neither the head nor the legs move after that
 
-待っている間、見えている人たちのまん中へ首を向けます。首で届かない横にいる人には体ごと向きます（正面から 100° まで）。誰も見えないまま 6 秒たつと、首を左右いっぱいに振って探します。呼び込みのときも、見回して人がいればそちらを向いてから声をかけます。
+### Facing people
 
-### ポーズ撮りと講評
+While waiting, it points its head at the middle of the people it can see. For people too far to the side for the head, it turns its whole body (up to 100° from the front). If it sees nobody for 6 seconds, it sweeps its head all the way left and right to look for people. When calling out, it also looks around and turns toward anyone it finds before speaking.
 
-1 組で `shots` 枚（既定 2）撮ります。1 枚目は全員の笑顔と目が開くのを待って撮り、2 枚目からは「みんなでピースしてー！」「両手で大きなハートを作ってー！」とお題を出してポーズで撮ります（ポーズのときは笑顔を待ちません。びっくり顔でも撮れるように）。1 枚撮るたびに、写真の良かったところをひとこと言います（笑顔・目・まん中に入っているか・明るさから、本当のことだけ。同じ組に同じことは言いません）。途中で組がいなくなったら、そこでおしまいにします。
+### Pose shots and reviews
 
-### 歩いて撮る
+It takes `shots` photos per party (2 by default). The first photo waits for everyone to smile with their eyes open. From the second one on, it gives a pose prompt such as "Everyone, peace sign!" or "Make a big heart with both hands!" and shoots the pose (pose shots don't wait for smiles, so a surprised face works too). After each photo, it says one thing that went well (only true things, based on smiles, eyes, centering and brightness, and never the same thing twice to the same party). If the party leaves partway through, it stops there.
 
-Palmimo はふだん歩きません（机の上で勝手に動き回らないように）。首を左右上下に振れる範囲で構図を合わせます。
+### Walking to frame
 
-`OPENAI_API_KEY` があるときは、人を待っている間と構図を合わせている間だけマイクで声を聞き、「**歩いて撮って**」（「歩いて」を含む言葉）と言われたら「わかった！ 歩いて撮るね！」と答えて、その組だけ歩いて合わせます（後ろに `max_back_steps` 歩まで下がる・首で届かない向きは体ごと回る）。入りきらないときは「『歩いて撮って』って言ってくれたら、ぼくが下がるよ！」と 1 組に 1 回だけ教えます。撮り終わったら元の場所に戻り、次の組はまた首だけで撮ります。
+Palmimo doesn't walk by default (so it never wanders across the table). It frames the shot within the range its head can turn.
 
-- 聞いた声は、OpenAI の文字起こし（`gpt-4o-mini-transcribe`）に 3 秒ずつ送ります。送るのは声がありそうなとき（静かでない）だけで、Palmimo 自身が話している間の音は送りません。撮影中・いなくなるのを待つ間は聞きません
-- キーが無いときはマイクを使わず、いつも歩きません
-- 声の大きさのしきい値（`listen.py` の `MIN_RMS`）は実機で未調整です
+With `OPENAI_API_KEY` set, it listens through the microphone only while waiting for people and while framing. When someone says "**歩いて撮って**" (anything containing 歩いて, "walk"), it answers "わかった！ 歩いて撮るね！" (Got it, I'll walk!) and walks to frame that party only (up to `max_back_steps` steps back, and turning its body where the head can't reach). When the group doesn't fit, it mentions once per party that you can ask it to walk. After the shoot it returns to its spot, and the next party is framed with the head only again.
 
-### AI の演出（入れなくても全部動きます）
+- What it hears is sent in 3-second clips to OpenAI transcription (`gpt-4o-mini-transcribe`), only when there seems to be a voice (not silence) and never while Palmimo itself is speaking. It doesn't listen while shooting or while waiting for the party to leave
+- Without a key, the microphone is never used and it never walks
+- The loudness threshold (`MIN_RMS` in `listen.py`) has not been tuned on the real robot
 
-Portal の環境変数に `OPENAI_API_KEY` を入れると、OpenAI のモデル（既定は `gpt-5.4-mini`。パラメーター `model` で変えられます）がカメラの映像を見て演出します。
+### AI director (everything works without it)
 
-- 撮る前: `style`（撮りたい写真のイメージ。例「卒業式っぽく」）に近づくポーズを 1 つ提案する。笑顔で撮るポーズかどうかも AI が決めます（「クールにきめて」なら笑顔を待たない）
-- 撮った後: 良かったところと、次の 1 枚で試すポーズを言う（次のポーズ撮りのお題になる）
+Put `OPENAI_API_KEY` in the Portal environment variables and an OpenAI model (`gpt-5.4-mini` by default; change it with the `model` parameter) looks at the camera image and directs the shoot.
 
-撮影は AI を待って止まりません。10 秒で返ってこない・ネットが無い・キーが違うときは、その回は通信なしの講評とお題で続け、3 回続けて失敗したら、その後は AI を使いません。送るのは縮小したカメラ画像（幅 768 px）だけで、保存はしません。キーが無いときは何も送りません。
+- Before shooting: it suggests one pose that fits `style` (the kind of photo you want, for example "like a graduation photo"). The AI also decides whether the pose is one to shoot with a smile (for "look cool", it doesn't wait for smiles)
+- After shooting: it says what went well and a pose to try for the next photo (which becomes the next pose prompt)
 
-### しゃべり方と判定
+Shooting never stops to wait for the AI. If there is no answer within 10 seconds, no network, or a wrong key, that round goes on with the offline reviews and pose prompts; after 3 failures in a row, it stops using the AI. The only thing sent is a shrunk camera image (768 px wide), and it is not stored. Without a key, nothing is sent.
 
-セリフはかわいく、ひとなつっこく（「写真撮るよー！ みんな集まってー！」「3人、ばっちり撮れたよ！ すっごくいい笑顔！」）。全部 `lines.py` にまとまっています。
+### How it talks and judges
 
-- 撮る前の注意（「向かって左の方…」）は言い終わってから少し待ち、同じ注意は 2 回までにします
-- 聞き流してよいひとこと（「暗いですね」「もっと笑って」など）は、前のセリフを話している最中なら言わずに捨てます。古い注意が遅れて流れないように。「はい、チーズ！」はしゃべりかけのセリフを止めてでも言います
-- 目つぶりは人ごとの「ふだんの目の開き」と比べて判定します。笑うと目が細くなる人の、いちばん良い笑顔を目つぶりとして撮り直さないためです
-- 撮影を始める判定は、顔を 1 フレーム見失っただけではやり直しません
+The lines are cute and friendly ("Taking a photo! Everyone, gather round!", "Got all 3 of you! Such great smiles!"). They are all in `lines.py`.
 
-## 写真の見方
+- Before a shot, a hint ("the person on the left…") is followed by a short pause after it finishes speaking, and the same hint is given at most twice
+- Throwaway remarks ("It's a bit dark", "Bigger smiles", and so on) are dropped if it is still saying the previous line, so stale hints are never played late. "Say cheese!" cuts off whatever it is saying
+- Blinks are judged against each person's usual eye opening. That way the best smile of someone whose eyes narrow when they laugh doesn't get retaken as a blink
+- Losing a face for a single frame doesn't restart the decision to start shooting
 
-![スマホで開いたギャラリー（写真はテスト用の通し運転 scripts/rig.py で撮ったもの）](docs/gallery-ja.png)
+## Viewing the photos
 
-同じ Wi-Fi のスマホで、Portal のアプリ画面のリンク（`http://<PalmimoのIP>:8088/`）を開きます。
-Portal のログにも QR コードが出るので、最初の 1 人はそれを読み取れます。ページ右上の QR は、そのページを開けた住所で作るので、ほかの人にそのまま見せられます。
+![The gallery on a phone (the photos were taken by the test run scripts/rig.py)](docs/gallery-en.png)
 
-- 最新の 1 枚が大きく出て、新しい写真は自動で足されます（ページの再読み込みはしないので、拡大して見ている途中でも戻されません）
-- ページ右上の **QR コード** を見せれば、ほかの人もそのまま開けます
-- **「Palmimo の目」を開くと、映像の横に写真の QR を大きく出します**。展示のモニターに「Palmimo の目」を映しておけば、撮ってもらった人がその場でスマホで読めます（Palmimo の顔のディスプレイは決まった表情しか描けないので、QR は出せません）
-- 長押し（PC は右クリック）か「保存」で写真を保存できます
-- 一覧はサムネイルなので、スマホで開いても軽いです
-- **「Palmimo の目を見る」** を押すと、いま何をしているか（見渡し中・構図合わせ中…）と、Palmimo が見ている映像が出ます。顔の枠は **緑 = 笑顔、黄 = まだ、赤 = 目をつぶっている**。展示で周りの人に仕組みを見せるときに便利です（開いている間だけ配信します）
+On a phone on the same Wi-Fi, open the link on the app's Portal screen (`http://<Palmimo's IP>:8088/`).
+A QR code is also printed in the Portal log, so the first person can scan that. The QR at the top right of the page is made from the address the page was opened at, so you can show it straight to others.
 
-同じ組の写真は「2 組目（3 枚）」のようにまとまり、写真ごとにお題と Palmimo のひとことが付きます。ページの一番下の「写真をぜんぶまとめて保存（zip）」で、撮った写真を全部持ち帰れます（主催者向け）。
+- The latest photo is shown large, and new photos are added automatically (the page is never reloaded, so you aren't thrown back while zoomed in)
+- Show the **QR code** at the top right of the page and others can open it too
+- **Opening "Palmimo's eye view" shows a big photo QR next to the live image.** Put the eye view on a monitor at an exhibition and people can scan it right after their photo (Palmimo's face display can only draw its built-in expressions, so the QR can't go there)
+- Long-press (right-click on a PC) or tap "保存" (Save) to save a photo
+- The list uses thumbnails, so it stays light on phones
+- Tap **"Palmimo の目を見る"** (see Palmimo's eye view) to see what it is doing right now (surveying, framing…) and what it sees. Face boxes are **green = smiling, yellow = not yet, red = eyes closed**. Handy at exhibitions to show people how it works (it only streams while open)
 
-## 実機での最初の確認（この順番で）
+Photos of the same party are grouped like "2 組目（3 枚）" (party 2, 3 photos), and each photo carries its pose prompt and Palmimo's comment. The "写真をぜんぶまとめて保存（zip）" (save all photos as a zip) link at the bottom of the page lets you take every photo home (for organizers).
 
-0. **最初の起動はネットにつながる場所で**：日本語の声のモデル（約 38 MB）を、初めて話すときに自動でダウンロードします（2 回目からは不要）。会場がオフラインなら、事前に 1 回 `mode=check` で起動しておいてください。声の合成には piper-plus 1.13.0 を使います（2.x は SDK 0.1.5 から読み込めず、声が出ません。`pyproject.toml` で固定しています）
+## First checks on the real robot (in this order)
 
-- **英語の読みのデータ（NLTK）は同梱しています**（`models/nltk_data/`）。日本語の声のモデルが起動時に要求し、SDK は GitHub から取ろうとしますが、Palmimo から取れないと起動に失敗するためです。ログに出る `piper voice (lang=en) is unavailable` という警告は英語の声についてのもので、日本語のセリフには関係ありません
-- **笑顔・目つぶりの判定には `libegl1` と `libgles2` が要ります**（MediaPipe の表情モデルが Linux で読み込むシステムのライブラリ）。無い機械では起動時にログへ出て、点検の「表情モデル」が NG になり、顔検出だけで撮ります（笑顔は待たず、目つぶりでは撮り直さない）。入れるには Palmimo で `sudo apt install -y libegl1 libgles2`
-1. **`mode=check`（点検）**: 声 → 顔の表示 → カメラ → 顔の検出 → 首（右・左・上・下）→ 脚（1 歩下がって戻る）→ 写真の保存、を順に試します。前に 1 人立っていると、首が思った向きに動いたかも自動で確かめます。結果は Portal のログと `/status.json` に `OK / NG / 目視` で出ます。点検が終わるとトルクを抜き、ギャラリーは「停止」まで開いたままなので、スマホで QR を読んで写真が出るかも確かめてください
-2. **`mode=calibrate`**: 下の手順でカメラの画角と首・体の回る向きを測ります。点検で「首の向きが逆かも」と出たら必ず
-3. **`mode=run` + `debug` オン**: 実際に撮ってみて、ギャラリーの `/debug`（判断の記録）で「何を見て、どう決めたか」を確かめます。見渡しの 3 方向、人数と幅、構図が決まった理由、撮った 1 枚ごとの点数が、顔の枠つきの画像で新しい順に並びます
-4. 問題なければ `debug` をオフにして本番
+0. **Start it the first time somewhere with internet**: the Japanese voice model (about 38 MB) is downloaded automatically the first time it speaks (not needed after that). If the venue is offline, start it once beforehand with `mode=check`. Speech uses piper-plus 1.13.0 (2.x can't be loaded by SDK 0.1.5 and there is no voice; it is pinned in `pyproject.toml`)
 
-`max_back_steps` は、**机の端までの距離を見てから**決めてください（1 歩は約 1 秒ぶん）。点検でも 1 歩だけ下がります（0 にすると歩きません）。
+- **The English pronunciation data (NLTK) is bundled** (`models/nltk_data/`). The Japanese voice model asks for it at startup and the SDK tries to fetch it from GitHub, but startup fails if Palmimo can't reach it. The `piper voice (lang=en) is unavailable` warning in the log is about the English voice and doesn't affect the Japanese lines
+- **Smile and blink detection need `libegl1` and `libgles2`** (system libraries that MediaPipe's expression model loads on Linux). On machines without them, this is logged at startup, the check's "表情モデル" (expression model) item is NG, and it shoots with face detection only (no waiting for smiles, no retakes for blinks). To install them on Palmimo: `sudo apt install -y libegl1 libgles2`
+1. **`mode=check` (inspection)**: tries voice → face display → camera → face detection → head (right, left, up, down) → legs (one step back and return) → saving a photo, in that order. If one person stands in front, it also checks automatically that the head moved the expected way. Results go to the Portal log and `/status.json` as `OK / NG / 目視` (check by eye). After the check, torque is cut and the gallery stays open until "Stop", so scan the QR on a phone and check that the photo shows up
+2. **`mode=calibrate`**: measures the camera's field of view and which way the head and body turn, following the steps below. Always do this if the check says "首の向きが逆かも" (the head may be turning the wrong way)
+3. **`mode=run` + `debug` on**: shoot for real and check "what it saw and how it decided" in the gallery's `/debug` (decision log). The three survey directions, the count and width, why the framing was settled, and the score of every frame shot are listed newest first, as images with face boxes
+4. If all is well, turn `debug` off and go live
 
-## はじめに 1 回：キャリブレーション
+Set `max_back_steps` **after looking at the distance to the edge of the table** (one step is about one second). The check also takes one step back (set it to 0 to not walk at all).
 
-カメラの画角や、首・体を回したときに視野がどちらへ動くかは、実機ごとに測ります。
+## Once at the start: calibration
 
-1. Portal のパラメーター `mode` を **calibrate** にして起動します
-2. 1 人が Palmimo の正面に立ちます。Palmimo が首を上下左右に振り、体を少し回して測ります
-3. 「測れました！ 画角は横○度…」と言ったら完了です。`mode` を **run** に戻して起動します
+The camera's field of view, and which way the view moves when the head or body turns, are measured on each robot.
 
-測っていなくても推測値で動きますが、構図合わせが行き過ぎたり、逆に回ったりすることがあります。
-結果は `~/.local/share/<アプリID>/calibration.json` に保存されます。
+1. Start the app with the Portal parameter `mode` set to **calibrate**
+2. One person stands in front of Palmimo. Palmimo moves its head up, down, left and right, turns its body a little, and measures
+3. When it says "測れました！ 画角は横○度…" (measured! horizontal field of view is … degrees), you're done. Set `mode` back to **run** and start it
 
-## パラメーター
+It runs on estimates without calibration, but the framing may overshoot or turn the wrong way.
+The result is saved to `~/.local/share/<app ID>/calibration.json`.
 
-| 名前 | 既定 | 意味 |
+## Parameters
+
+| Name | Default | Meaning |
 |---|---|---|
-| `mode` | run | run = 撮影、calibrate = キャリブレーション、check = 実機の点検 |
-| `max_back_steps` | 3 | 「歩いて撮って」と言われた組で、後ろへ下がる最大回数（1 回約 1 秒）。**机から落ちない回数にしてください**。ふだんは歩きません |
-| `min_people` | 1 | この人数以上で撮影を始める |
-| `smile_threshold` | 0.5 | 笑っているのにシャッターが切れなければ下げる |
-| `smile_timeout` | 8 | 笑顔を待つ最大秒数 |
-| `max_retakes` | 1 | 目つぶりや見切れで撮り直す最大回数 |
-| `barker_interval` | 40 | 呼び込みの間隔（秒）。0 で呼び込まない |
-| `resolution` | full | full = 2592x1944。動きが重いときは half |
-| `stamp` | オン | 写真の右下に日付を入れる |
-| `keep_hours` | 0 | これより古い写真を自動で消す（時間）。0 で消さない。イベントでは 12 など |
-| `hide_live` | オフ | オンにすると「Palmimo の目」（いまのカメラ映像）を配らず、写真だけを見せる。映りたくない人がいる会場向け |
-| `shots` | 2 | 1 組で撮る枚数。2 枚目からはポーズを変えて撮る |
-| `style` | みんなが楽しそうな、自然な記念写真 | 撮りたい写真のイメージ（`OPENAI_API_KEY` があるときに使う） |
-| `model` | gpt-5.4-mini | AI の演出に使う OpenAI のモデル（画像が読めるもの）。10 秒で返ってこないと AI なしで撮るので、速い mini 系がおすすめ |
-| `debug` | オフ | 判断の記録を残し、ギャラリーの `/debug` で見られるようにする（点検・キャリブレーション中はいつもオン） |
+| `mode` | run | run = shoot, calibrate = calibration, check = inspect the robot |
+| `max_back_steps` | 3 | Most steps backwards for a party that asked it to walk (about 1 second each). **Pick a number that won't walk it off the table**. It doesn't walk otherwise |
+| `min_people` | 1 | Start shooting at this many people or more |
+| `smile_threshold` | 0.5 | Lower it if people are smiling but the shutter doesn't fire |
+| `smile_timeout` | 8 | Longest wait for smiles (seconds) |
+| `max_retakes` | 1 | Most retakes for blinks or people left out |
+| `barker_interval` | 40 | Seconds between call-outs. 0 turns them off |
+| `resolution` | full | full = 2592x1944. Use half if it feels sluggish |
+| `stamp` | on | Print the date at the bottom right of photos |
+| `keep_hours` | 0 | Delete photos older than this automatically (hours). 0 never deletes. For events, something like 12 |
+| `hide_live` | off | When on, "Palmimo's eye view" (the live camera image) isn't served; only photos are shown. For venues where some people don't want to be filmed |
+| `shots` | 2 | Photos per party. From the second one, it shoots with a different pose |
+| `style` | みんなが楽しそうな、自然な記念写真 (a natural group photo where everyone looks happy) | The kind of photo you want (used when `OPENAI_API_KEY` is set) |
+| `model` | gpt-5.4-mini | OpenAI model for the AI director (must read images). Answers slower than 10 seconds are skipped, so a fast mini model is recommended |
+| `debug` | off | Keep a decision log, viewable at the gallery's `/debug` (always on during check and calibration) |
 
-## ファイル
+## Files
 
-| ファイル | 役割 |
+| File | Role |
 |---|---|
-| `palmimo.toml` | Portal 用のマニフェスト |
-| `palmimo.toml.i18n.json` | マニフェストの英語の説明と、タグの日本語名（Portal の表示言語で切り替わる） |
-| `main.py` | 起動、モードの切り替え、片付け |
-| `cameraman.py` | ふるまい（呼び込み、見渡し、構図合わせ、撮影、キャリブレーション） |
-| `lines.py` | **パルミモのセリフ集**。口調を変えたいときはここだけ直せば OK |
-| `check.py` | 実機の点検（`mode=check`） |
-| `listen.py` | 「歩いて撮って」の聞き取り（キーがあるときだけ。マイク → OpenAI の文字起こし） |
-| `director.py` | AI の演出（ポーズの提案・講評。キーがあるときだけ）と、通信なしの講評 |
-| `vision.py` | 顔検出（OpenCV YuNet）と、笑顔・目つぶり（MediaPipe FaceLandmarker の blendshapes） |
-| `photo.py` | 写真の採点（人数・目つぶり・笑顔・ブレ）と保存 |
-| `feed.py` | 動き終わった後のフレームだけを返すカメラのラッパー |
-| `status.py` | いまの状態と「Palmimo の目」の映像 |
-| `gallery.py` | 写真一覧の配信（QR コード付き、読み取り専用） |
-| `calibration.py` | キャリブレーション値の読み書き |
-| `models/` | 2 つのモデル。会場のネットにつながらなくても動くように同梱しています |
-| `docs/` | README の絵。`docs/src/*.html` から `scripts/render_docs.sh` で作る |
-| `tests/` | ロボットとカメラを模した世界でふるまいを確かめるテスト |
+| `palmimo.toml` | Portal manifest |
+| `palmimo.toml.i18n.json` | English descriptions for the manifest and Japanese tag names (picked by Portal's UI language) |
+| `main.py` | Startup, mode switching, cleanup |
+| `cameraman.py` | Behavior (calling out, surveying, framing, shooting, calibration) |
+| `lines.py` | **Palmimo's lines**. Edit only this file to change how it talks |
+| `check.py` | Robot inspection (`mode=check`) |
+| `listen.py` | Listening for "歩いて撮って" (only with a key: microphone → OpenAI transcription) |
+| `director.py` | AI director (pose suggestions and reviews, only with a key) and the offline reviews |
+| `vision.py` | Face detection (OpenCV YuNet) and smiles/blinks (MediaPipe FaceLandmarker blendshapes) |
+| `photo.py` | Scoring photos (people count, blinks, smiles, blur) and saving them |
+| `feed.py` | Camera wrapper that only returns frames taken after movement has finished |
+| `status.py` | The current state and the "Palmimo's eye view" image |
+| `gallery.py` | Serves the photo list (with a QR code, read-only) |
+| `calibration.py` | Reading and writing calibration values |
+| `models/` | Two models, bundled so it works without the venue's network |
+| `docs/` | README images, built from `docs/src/*.html` with `scripts/render_docs.sh` |
+| `tests/` | Tests that check behavior in a simulated world of robot and camera |
 
-## 起動時の自己診断
+## Startup self-check
 
-起動するとカメラのフレームレートと顔検出にかかる時間を測り、Portal のログとギャラリーの `/status.json` に出します。
-重い（2 fps 未満、または検出 500 ms 超）ときは `resolution` を `half` にしてください。
+At startup it measures the camera frame rate and the time face detection takes, and reports them in the Portal log and the gallery's `/status.json`.
+If it is slow (under 2 fps, or detection over 500 ms), set `resolution` to `half`.
 
-## 開発
+## Development
 
 ```bash
 uv sync
-uv run pytest            # ふるまい・採点・ギャラリー・マニフェストのテスト（モデルもハードも不要）
-uv run python main.py --local   # Mac の Web カメラで顔検出と流れを確認（ロボットは動かない）
-# 実機にいちばん近い通し運転: SDK の本物の Palmimo（動き・首・保護・起き上がり・片付け）と本物の声の合成・表情モデルで
-# main.py を動かす。偽物はサーボとカメラだけ（首と体の向きに合わせて景色が動く）
-uv run python scripts/rig.py --face 顔.jpg --people=-8,0,8 --mode run --seconds 90 -- --shots 3
-uv run python scripts/rig.py --face 顔.jpg --people=-8,0,8 --stuck-neck   # 首が動かない故障
-uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-6,0,6 --cycle 45,20 --seconds 600 -- --shots 2   # 組が来ては去る 10 分（メモリも見る）
+uv run pytest            # behavior, scoring, gallery and manifest tests (no models or hardware needed)
+uv run python main.py --local   # check face detection and the flow with the Mac webcam (no robot movement)
+# The run closest to the real robot: runs main.py with the SDK's real Palmimo (motions, neck, protection,
+# getting up, cleanup), the real speech synthesis and the real expression model.
+# Only the servos and the camera are fakes (the scene moves with the head and body direction)
+uv run python scripts/rig.py --face face.jpg --people=-8,0,8 --mode run --seconds 90 -- --shots 3
+uv run python scripts/rig.py --face face.jpg --people=-8,0,8 --stuck-neck   # a neck that doesn't move
+uv run python scripts/rig.py --face tests/fixtures/face.jpg --people=-6,0,6 --cycle 45,20 --seconds 600 -- --shots 2   # 10 minutes of parties coming and going (memory is watched too)
 ```
 
-CI では、テストに加えて、Palmimo（Raspberry Pi 5, aarch64, Python 3.13）に依存パッケージがソースからのビルドなしで入るかも確かめています。
+Besides the tests, CI checks that the dependencies install on Palmimo (Raspberry Pi 5, aarch64, Python 3.13) without building anything from source.
 
-## 注意
+## Notes
 
-- マニフェストにアイコン（`thumbnail = "📸"`）とカテゴリー（`tags`）を入れています（Portal を英語で使う人向けの説明は `palmimo.toml.i18n.json`）。古い Portal で「unknown top-level key(s): ['tags', 'thumbnail']」と出て入れられないときは、Portal を更新してください（[仕様](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/ja/reference/app-manifest.md)）
-- 写真は同じ LAN の誰でも見られます（認証なし）。`keep_hours` で自動削除するか、イベントが終わったら `~/.local/share/<アプリID>/photos/` を消してください
-- 動かす前に Palmimo DevKit の[安全上の注意](https://github.com/Jizai-inc/palmimo-devkit#-safety)を読んでください。「歩いて撮って」と言われたときと点検（`mode=check`）では後ろに下がるので、机の端に注意してください
+- The manifest declares an icon (`thumbnail = "📸"`) and categories (`tags`); English descriptions for Portal's English UI are in `palmimo.toml.i18n.json`. If an older Portal refuses to install it with "unknown top-level key(s): ['tags', 'thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
+- Anyone on the same LAN can see the photos (no login). Use `keep_hours` to delete them automatically, or delete `~/.local/share/<app ID>/photos/` after the event
+- Read the Palmimo DevKit [safety notes](https://github.com/Jizai-inc/palmimo-devkit#-safety) before running it. It walks backwards when asked to walk and during the check (`mode=check`), so watch the edge of the table
 
-## ライセンスとモデル
+## License and models
 
-- `models/face_detection_yunet_2023mar.onnx`: [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)（MIT）
-- `models/face_landmarker.task`: [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)（Apache-2.0）
+- `models/face_detection_yunet_2023mar.onnx`: [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT)
+- `models/face_landmarker.task`: [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (Apache-2.0)
