@@ -2,7 +2,7 @@
 
 [日本語](README.md) | **English**
 
-![Cameraman Palmimo: finds people, steps back until everyone fits, and shoots when the whole group smiles](docs/hero-en.png)
+![Cameraman Palmimo: finds people, frames everyone with its head, and shoots when the whole group smiles](docs/hero-en.png)
 
 A [Palmimo Portal](https://github.com/Jizai-inc/palmimo-app-template) app that turns Palmimo into a group-photo cameraman.
 
@@ -12,10 +12,10 @@ A [Palmimo Portal](https://github.com/Jizai-inc/palmimo-app-template) app that t
 
 1. **Call out**: When nobody is around, it looks around, waves, and calls out "Group photo, anyone?"
 2. **Survey**: Once someone has stayed in view for 1.5 seconds, it turns its head left and right to see the whole group and count how many people there are and how far they spread. People cut off at the edge of the frame are still counted
-3. **Frame**: It steps back until everyone fits, then centers the group with its head (or its whole body if the head can't turn far enough). If one person at the edge is standing apart, it says "the person on the left…"; if everyone is spread out, it says "everyone, squeeze in"
+3. **Frame**: By default it **doesn't walk; it centers the group by moving only its head (the camera)**. If not everyone fits, it asks people to step back a little or squeeze in. Only when a guest says "**歩いて撮って**" ("walk and take the photo", with `OPENAI_API_KEY` set) does it step back until everyone fits and turn its whole body for that party (see [Walking to frame](#walking-to-frame)). If one person at the edge is standing apart, it says "the person on the left…"; if everyone is spread out, it says "everyone, squeeze in"
 4. **Shoot**: It counts down "3, 2, 1" while changing expressions, and waits until everyone smiles with their eyes open. It keeps shooting while it says "Say cheese!", then keeps the best frame in this order: **everyone in the picture → nobody blinking → smiles → no blur**
 5. **Retake**: If someone blinked or was left out, it says "One more!" and shoots again
-6. **Wrap up**: It puts the photo in the gallery, claps, and undoes the turn and the steps it took. It won't start the next shoot until the party it just photographed has left
+6. **Wrap up**: It puts the photo in the gallery, claps, and tells people to view the photos from the gallery's QR code. If it walked for that party, it undoes the turn and the steps it took. It won't start the next shoot until the party it just photographed has left
 
 ### When things go wrong
 
@@ -36,6 +36,16 @@ While waiting, it points its head at the middle of the people it can see. For pe
 ### Pose shots and reviews
 
 It takes `shots` photos per party (2 by default). The first photo waits for everyone to smile with their eyes open. From the second one on, it gives a pose prompt such as "Everyone, peace sign!" or "Make a big heart with both hands!" and shoots the pose (pose shots don't wait for smiles, so a surprised face works too). After each photo, it says one thing that went well (only true things, based on smiles, eyes, centering and brightness, and never the same thing twice to the same party). If the party leaves partway through, it stops there.
+
+### Walking to frame
+
+Palmimo doesn't walk by default (so it never wanders across the table). It frames the shot within the range its head can turn.
+
+With `OPENAI_API_KEY` set, it listens through the microphone only while waiting for people and while framing. When someone says "**歩いて撮って**" (anything containing 歩いて, "walk"), it answers "わかった！ 歩いて撮るね！" (Got it, I'll walk!) and walks to frame that party only (up to `max_back_steps` steps back, and turning its body where the head can't reach). When the group doesn't fit, it mentions once per party that you can ask it to walk. After the shoot it returns to its spot, and the next party is framed with the head only again.
+
+- What it hears is sent in 3-second clips to OpenAI transcription (`gpt-4o-mini-transcribe`), only when there seems to be a voice (not silence) and never while Palmimo itself is speaking. It doesn't listen while shooting or while waiting for the party to leave
+- Without a key, the microphone is never used and it never walks
+- The loudness threshold (`MIN_RMS` in `listen.py`) has not been tuned on the real robot
 
 ### AI director (everything works without it)
 
@@ -64,6 +74,7 @@ A QR code is also printed in the Portal log, so the first person can scan that. 
 
 - The latest photo is shown large, and new photos are added automatically (the page is never reloaded, so you aren't thrown back while zoomed in)
 - Show the **QR code** at the top right of the page and others can open it too
+- **Opening "Palmimo's eye view" shows a big photo QR next to the live image.** Put the eye view on a monitor at an exhibition and people can scan it right after their photo (Palmimo's face display can only draw its built-in expressions, so the QR can't go there)
 - Long-press (right-click on a PC) or tap "保存" (Save) to save a photo
 - The list uses thumbnails, so it stays light on phones
 - Tap **"Palmimo の目を見る"** (see Palmimo's eye view) to see what it is doing right now (surveying, framing…) and what it sees. Face boxes are **green = smiling, yellow = not yet, red = eyes closed**. Handy at exhibitions to show people how it works (it only streams while open)
@@ -99,7 +110,7 @@ The result is saved to `~/.local/share/<app ID>/calibration.json`.
 | Name | Default | Meaning |
 |---|---|---|
 | `mode` | run | run = shoot, calibrate = calibration, check = inspect the robot |
-| `max_back_steps` | 3 | Most steps to take backwards (about 1 second each). **Pick a number that won't walk it off the table** |
+| `max_back_steps` | 3 | Most steps backwards for a party that asked it to walk (about 1 second each). **Pick a number that won't walk it off the table**. It doesn't walk otherwise |
 | `min_people` | 1 | Start shooting at this many people or more |
 | `smile_threshold` | 0.5 | Lower it if people are smiling but the shutter doesn't fire |
 | `smile_timeout` | 8 | Longest wait for smiles (seconds) |
@@ -124,6 +135,7 @@ The result is saved to `~/.local/share/<app ID>/calibration.json`.
 | `cameraman.py` | Behavior (calling out, surveying, framing, shooting, calibration) |
 | `lines.py` | **Palmimo's lines**. Edit only this file to change how it talks |
 | `check.py` | Robot inspection (`mode=check`) |
+| `listen.py` | Listening for "歩いて撮って" (only with a key: microphone → OpenAI transcription) |
 | `director.py` | AI director (pose suggestions and reviews, only with a key) and the offline reviews |
 | `vision.py` | Face detection (OpenCV YuNet) and smiles/blinks (MediaPipe FaceLandmarker blendshapes) |
 | `photo.py` | Scoring photos (people count, blinks, smiles, blur) and saving them |
@@ -160,7 +172,7 @@ Besides the tests, CI checks that the dependencies install on Palmimo (Raspberry
 
 - The manifest declares an icon (`thumbnail = "📸"`) and categories (`tags`); English descriptions for Portal's English UI are in `palmimo.toml.i18n.json`. If an older Portal refuses to install it with "unknown top-level key(s): ['tags', 'thumbnail']", update Portal ([spec](https://github.com/Jizai-inc/palmimo-devkit/blob/main/doc/reference/app-manifest.md))
 - Anyone on the same LAN can see the photos (no login). Use `keep_hours` to delete them automatically, or delete `~/.local/share/<app ID>/photos/` after the event
-- Read the Palmimo DevKit [safety notes](https://github.com/Jizai-inc/palmimo-devkit#-safety) before running it. In particular, it walks backwards, so watch the edge of the table
+- Read the Palmimo DevKit [safety notes](https://github.com/Jizai-inc/palmimo-devkit#-safety) before running it. It walks backwards when asked to walk and during the check (`mode=check`), so watch the edge of the table
 
 ## License and models
 

@@ -7,11 +7,13 @@ from cameraman import Cameraman
 from tests.sim import Person, World, args
 
 
-def make(world: World, tmp_path, cal: Calibration | None = None, **over) -> Cameraman:
+def make(world: World, tmp_path, cal: Calibration | None = None, *, walking: bool = False, **over) -> Cameraman:
     if cal is None:
         cal = Calibration(hfov=world.hfov, vfov=world.vfov, yaw_sign=world.yaw_sign, pitch_sign=world.pitch_sign,
                           rotate_sign=world.rotate_sign, rotate_deg_per_s=world.rotate_rate)
-    return Cameraman(world, world, world, tmp_path, args(**over), cal, clock=world.clock)
+    m = Cameraman(world, world, world, tmp_path, args(**over), cal, clock=world.clock)
+    m.walking = walking  # 「歩いて撮って」と言われた組（ふだんは歩かずに首だけ）
+    return m
 
 
 def all_inside(world: World) -> int:
@@ -31,7 +33,7 @@ def test_centers_an_off_center_group(tmp_path):
 
 def test_backs_up_until_a_wide_group_fits_then_returns(tmp_path):
     w = World([Person(a) for a in (-40, -20, 0, 20, 40)])
-    m = make(w, tmp_path)
+    m = make(w, tmp_path, walking=True)
     assert m.compose()
     assert m.backs >= 1 and all_inside(w) == 5
     m.go_home()
@@ -40,7 +42,7 @@ def test_backs_up_until_a_wide_group_fits_then_returns(tmp_path):
 
 def test_never_backs_up_more_than_allowed(tmp_path):
     w = World([Person(a) for a in (-60, -30, 0, 30, 60)])
-    m = make(w, tmp_path, max_back_steps=1)
+    m = make(w, tmp_path, max_back_steps=1, walking=True)
     m.compose()
     assert w.moves.count("backward") == 1
     assert any("ぎゅーっと寄って" in s for s in w.said)
@@ -48,7 +50,7 @@ def test_never_backs_up_more_than_allowed(tmp_path):
 
 def test_turns_body_when_neck_cannot_reach(tmp_path):
     w = World([Person(40), Person(46)])  # 首だけでは真ん中に来ない
-    m = make(w, tmp_path)
+    m = make(w, tmp_path, walking=True)
     assert m.compose()
     assert "rotate_right" in w.moves
     m.go_home()
@@ -380,14 +382,14 @@ def test_turns_neck_toward_someone_off_to_the_side(tmp_path):
 
 def test_turns_body_toward_someone_beyond_the_neck(tmp_path):
     w = World([Person(-50)])  # 首を振りきっても真ん中に来ない（首 ±25°）
-    m = make(w, tmp_path)
+    m = make(w, tmp_path, walking=True)
     m.wait_for_people()
     assert abs(view(w) + 50) < 12 and w.body < -10  # 体ごと向いた
 
 
 def test_finds_people_outside_the_view_by_scanning(tmp_path):
     w = World([Person(45)])  # 正面からは見えない（画角 ±30°）
-    m = make(w, tmp_path)
+    m = make(w, tmp_path, walking=True)
     m.wait_for_people()
     assert abs(view(w) - 45) < 12 and w.t >= 6.0  # 6 秒見えなかったら首を振って探し、見つけて向いた
 

@@ -35,9 +35,10 @@ LIVE_FPS = 5
 PAGE = """<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="only light"><meta name="darkreader-lock"><!-- 強制ダークモードや Dark Reader で QR が暗くなって読めなくならないように -->
 <title>Palmimo カメラマン</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#faf7f0;color:#222;max-width:1100px;margin-inline:auto}
+body{color-scheme:only light;font-family:system-ui,sans-serif;margin:0;padding:16px;background:#faf7f0;color:#222;max-width:1100px;margin-inline:auto}
 header{display:flex;gap:16px;align-items:center;justify-content:space-between;margin-bottom:12px}
 h1{font-size:1.25rem;margin:0}
 header p{margin:4px 0 0;color:#666;font-size:.9rem}
@@ -47,7 +48,11 @@ header p{margin:4px 0 0;color:#666;font-size:.9rem}
 #state{font-weight:600}
 #bar button{margin-left:auto;border:1px solid #b5651d;background:#fff;color:#b5651d;border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}
 #live{display:none;margin-bottom:12px}
+#live .row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 #live img{width:100%;max-width:640px;border-radius:8px;background:#000}
+#live .share{flex:none;text-align:center;background:#fff;border-radius:12px;padding:12px;box-shadow:0 1px 3px #0002}
+#live .share img{width:220px;height:220px;max-width:none;background:#fff;border-radius:0}
+#live .share b{display:block;font-size:1rem;margin-top:6px;color:#b5651d}
 #live p{font-size:.8rem;color:#666;margin:4px 0 0}
 #hero img{width:100%;border-radius:10px;box-shadow:0 2px 8px #0003}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:14px}
@@ -71,7 +76,8 @@ a{color:#b5651d}
   <img class="qr" src="qr.svg" alt="このページの QR コード">
 </header>
 <div id="bar"><span id="state">…</span><span id="people"></span><button id="eye" type="button">Palmimo の目を見る</button></div>
-<div id="live"><img id="liveimg" alt="Palmimo が見ている映像">
+<div id="live"><div class="row"><img id="liveimg" alt="Palmimo が見ている映像">
+<div class="share"><img src="qr.svg" alt="写真を見る QR コード"><b>📱 写真はこの QR から</b></div></div>
 <p>枠の色: 緑 = 笑顔、黄 = まだ、赤 = 目をつぶっている</p></div>
 <div id="hero"></div>
 <div id="grid"></div>

@@ -12,7 +12,7 @@ from tests.test_cameraman import make
 
 def test_leg_trip_stops_walking_for_the_session(tmp_path):
     w = World([Person(a) for a in (-40, -20, 0, 20, 40)], trip_on="backward")
-    m = make(w, tmp_path, max_back_steps=3)
+    m = make(w, tmp_path, max_back_steps=3, walking=True)
     m.compose()
     assert w.moves.count("backward") == 1  # 1 回引っかかったら、もう下がらない
     assert not m.legs_ok and m.backs == 1  # 途中で止まっても 1 歩と数える（上限を超えない側）
@@ -25,7 +25,7 @@ def test_leg_trip_stops_walking_for_the_session(tmp_path):
 
 def test_unreturned_steps_count_against_the_next_session(tmp_path):
     w = World([Person(a) for a in (-40, -20, 0, 20, 40)])
-    m = make(w, tmp_path, max_back_steps=3)
+    m = make(w, tmp_path, max_back_steps=3, walking=True)
     m.backs = 2  # 前の回で 2 歩戻れなかった
     m.compose()
     assert w.moves.count("backward") == 1  # 合計 3 歩まで
@@ -33,7 +33,7 @@ def test_unreturned_steps_count_against_the_next_session(tmp_path):
 
 def test_neck_lock_aims_with_the_body(tmp_path):
     w = World([Person(18), Person(24)], neck_locked=True)
-    m = make(w, tmp_path)
+    m = make(w, tmp_path, walking=True)
     assert m.compose()
     assert not m.neck_ok and any("首がちょっと熱い" in s for s in w.said)
     assert {"rotate_right"} & set(w.moves)

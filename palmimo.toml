@@ -29,7 +29,7 @@ devices = ["motor_display", "camera", "audio"]
 
 [env.OPENAI_API_KEY]
 required = false
-description = "入れると、OpenAI のモデルが映像を見てイメージに合うポーズを提案し、撮った写真を講評します。無くても全部動きます"
+description = "入れると、AI がポーズを提案して写真を講評し、「歩いて撮って」の声を聞き取ります（声は待ち・構図の間だけ送る）。無くても動きます"
 help_url = "https://platform.openai.com/api-keys"
 
 [params.mode]
@@ -57,7 +57,7 @@ type = "int"
 default = 3
 min = 0
 max = 8
-description = "全員を入れるために後ろへ下がる最大回数（1 回約 1 秒）。机から落ちないように置き場所に合わせる"
+description = "「歩いて撮って」と言われた組で、全員を入れるために後ろへ下がる最大回数（1 回約 1 秒）。机から落ちないように置き場所に合わせる。ふだんは歩かない"
 
 [params.smile_threshold]
 type = "float"

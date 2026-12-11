@@ -3,11 +3,11 @@
   "translations": {
     "en": {
       "description": "Frames the group as people gather and takes the group photo the moment everyone smiles with eyes open. Phones on the same Wi-Fi can view the photos.",
-      "env.OPENAI_API_KEY": "With this key, an OpenAI model looks at the camera to suggest poses that fit your style and reviews each photo. Everything works without it.",
+      "env.OPENAI_API_KEY": "With this key, AI suggests poses, reviews photos, and hears \"walk and take the photo\" (audio sent only while waiting and framing). Works without it.",
       "params.mode": "run = shoot. calibrate = once at first, with one person in front, measures the camera's field of view and which way the head and body turn. check = inspect the robot (voice, face, camera, head, legs).",
       "params.port": "Port for the photo gallery. Use a number other than 80/8080 (Portal), 8765 (MCP server) and 8000 (teleop).",
       "params.min_people": "Start shooting when at least this many people stay in view for 1.5 seconds.",
-      "params.max_back_steps": "Most steps backwards to fit everyone in (about 1 second each). Set it so Palmimo can't walk off the table.",
+      "params.max_back_steps": "For a party that says \"walk and take the photo\": most steps backwards to fit everyone in (about 1 s each). Set it so Palmimo can't walk off the table. It doesn't walk otherwise.",
       "params.smile_threshold": "Fire the shutter when everyone's smile score is above this (0-1).",
       "params.smile_timeout": "Longest wait for smiles after the countdown (seconds).",
       "params.max_retakes": "Most retakes when someone blinked or was left out.",

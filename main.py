@@ -19,6 +19,7 @@ from pathlib import Path
 from calibration import Calibration
 from cameraman import Cameraman
 from director import Director
+from listen import Listener
 from feed import FrameFeed
 from gallery import page_url, qr_text, serve
 from photo import LOW_DISK_MB, clock_ok, free_mb, purge
@@ -182,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
     finder = FaceFinder()
     feed = FrameFeed(robot.camera)
     stop = shutdown.StopRequest()
+    listener = None
     with shutdown.interrupt_on_signals(stop):  # Portal の「停止」(SIGTERM) でも finally まで届く
         try:
             logger.info("起動中: サーボ・顔・スピーカー・カメラにつなぎます。最初の 1 回は声のモデル（約 38 MB）を"
@@ -214,6 +216,12 @@ def main(argv: list[str] | None = None) -> None:
                     man.face("SAD")
                     man.say(str(e))
             else:
+                if not args.local:
+                    listener = Listener.from_env(
+                        busy=lambda: man._speech is not None and man._speech.is_alive(), said=lambda: man.spoken)
+                man.listener = listener and listener.start()
+                logger.info("歩いて撮る: %s", "「歩いて撮って」と言われた組だけ（声を聞きます）" if listener
+                            else "歩かずに首だけで合わせます（OPENAI_API_KEY を入れると「歩いて撮って」で歩きます）")
                 man.loop()
         except KeyboardInterrupt:
             logger.info("停止します")
@@ -223,6 +231,8 @@ def main(argv: list[str] | None = None) -> None:
             # 2 回目の停止を受けてトルクが入ったまま終わる。カメラは disconnect が閉じる
             shutdown.park(robot)
             with shutdown.signals_ignored():
+                if listener is not None:
+                    listener.stop()
                 feed.stop()
                 finder.close()
                 if server is not None:

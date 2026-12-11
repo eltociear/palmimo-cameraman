@@ -263,3 +263,12 @@ def test_zip_has_every_photo(tmp_path):
     z = zipfile.ZipFile(io.BytesIO(data))
     assert z.namelist() == names and z.testzip() is None
     assert all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist())
+
+
+def test_palmimo_eye_view_shows_the_share_qr_big(server):
+    """「Palmimo の目」を開くと、映像の横に写真を見る QR を大きく出す（展示のモニターに映しておける）。"""
+    page = get(server + "/")[2].decode()
+    live = page[page.index('<div id="live">'):]
+    live = live[:live.index("</div></div>")]
+    assert 'class="share"' in live and 'src="qr.svg"' in live
+    assert get(server + "/qr.svg")[1].startswith("image/svg")

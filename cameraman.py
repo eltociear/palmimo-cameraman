@@ -143,7 +143,7 @@ class Shot:
 
 class Cameraman:
     def __init__(self, robot, feed, finder, photo_dir: Path, args, cal: Calibration | None = None,
-                 clock=time.monotonic, monitor: Monitor | None = None, trail=None, director=None):
+                 clock=time.monotonic, monitor: Monitor | None = None, trail=None, director=None, listener=None):
         self.robot = robot
         self.feed = feed
         self.finder = finder
@@ -171,6 +171,10 @@ class Cameraman:
         self._pose_job = None  # 構図合わせ中に頼んだ、AI のポーズの提案
         self._group_id: str | None = None  # いま撮っている組（1 枚目の写真の名前）
         self.director = director
+        self.listener = listener  # 「歩いて撮って」を聞く（キーがあるときだけ）
+        self.walking = False  # この組は歩いて（下がる・体ごと回る）合わせてよいか。ふだんは首だけ
+        self._walk_hinted = False
+        self.spoken = 0  # 話し始めたセリフの数（聞き取りが自分の声を捨てるのに使う）
         self._last_seen = None  # (frame, group)
         self.trail = trail
 
@@ -179,6 +183,7 @@ class Cameraman:
     def say(self, text: str, *, wait: bool = True) -> None:
         """必ず言うセリフ。wait=True なら言い終わるまで待つ。"""
         logger.info("🗣 %s", text)
+        self.spoken += 1
         handle = self.robot.say(text)
         if handle is not None:
             self._speech = handle
@@ -290,9 +295,14 @@ class Cameraman:
         self._moved()
         return ok
 
-    def turn(self, deg: float) -> float:
-        """体ごと視野を deg 度（右が +）回す。実際に回ったと見込む角度を返す。"""
-        if abs(deg) < 2.0 or not self.legs_ok:
+    def turn(self, deg: float, *, undo: bool = False) -> float:
+        """体ごと視野を deg 度（右が +）回す。実際に回ったと見込む角度を返す。
+
+        体ごと回るのは歩くのと同じ。「歩いて撮って」と言われた組でなければ回らない（undo は、回った分を戻すとき）。
+        """
+        if not undo:
+            self.check_walk_request()
+        if abs(deg) < 2.0 or not self.legs_ok or not (self.walking or undo):
             return 0.0
         seconds = min(2.0, max(MIN_TURN_SECONDS, abs(deg) / self.cal.rotate_deg_per_s))
         rightward = (deg > 0) == (self.cal.rotate_sign > 0)
@@ -538,7 +548,11 @@ class Cameraman:
                     continue
                 if squeeze_asks < 2:
                     self.face("SURPRISED")
-                    self.say(L.CANT_BACK)
+                    if self.walking:
+                        self.say(L.CANT_BACK)
+                    else:
+                        self.say(L.PLEASE_STEP_BACK if squeeze_asks == 0 else L.SQUEEZE_ALL)
+                        self.hint_walk()
                     squeeze_asks += 1
                     self.pause(1.5)
                     continue
@@ -600,9 +614,29 @@ class Cameraman:
             h -= self.turn(h)  # 首が回りきるなら体ごと向きを変え、首は真ん中寄りに戻す
         self.point(h, v)
 
+    def _listen(self, on: bool) -> None:
+        if self.listener is not None:
+            self.listener.listen(on)
+
+    def check_walk_request(self) -> bool:
+        """「歩いて撮って」が聞こえていたら、この組は歩いて合わせる。"""
+        if not self.walking and self.listener is not None and self.listener.heard_walk():
+            self.walking = True
+            self.trace("walk", "「歩いて撮って」が聞こえた")
+            self.face("HAPPY")
+            self.say(L.WALK_OK)
+        return self.walking
+
+    def hint_walk(self) -> None:
+        """入りきらないとき、声で頼めば歩けることを 1 組に 1 回だけ教える（聞けるときだけ）。"""
+        if self.listener is not None and self.listener.enabled and not self._walk_hinted:
+            self._walk_hinted = True
+            self.say(L.WALK_HINT)
+
     def step_back(self) -> bool:
-        """1 歩下がる。上限に達しているか、脚の保護が働いたら False。"""
-        if self.backs >= self.args.max_back_steps or not self.legs_ok:
+        """1 歩下がる。歩いてと言われていない・上限に達している・脚の保護が働いたら False。"""
+        self.check_walk_request()
+        if not self.walking or self.backs >= self.args.max_back_steps or not self.legs_ok:
             return False
         self.face("THINKING")
         self.say(L.STEP_BACK)
@@ -848,16 +882,22 @@ class Cameraman:
         # （0.3 秒）の半分より小さいずれは、回すとかえって行き過ぎるのでそのままにする
         enough = max(2.0, 0.5 * MIN_TURN_SECONDS * self.cal.rotate_deg_per_s)
         for _ in range(4):
-            if abs(self.body) < enough or not self.turn(-self.body):
+            if abs(self.body) < enough or not self.turn(-self.body, undo=True):
                 break
 
     def session(self) -> None:
         """1 組ぶん: 待つ → 構図 → 撮影 → 片付け → いなくなるのを待つ。"""
+        self.walking = self._walk_hinted = False  # 新しい組。ふだんは歩かずに首だけで合わせる
+        self._listen(True)
         trigger = self.wait_for_people()
         self.legs_ok = True  # 新しい回。前の回で引っかかっていても、もう一度だけ試す
         self.neck_ok = True
-        if self.compose(trigger):
-            self.photo_session()
+        composed = self.compose(trigger)
+        self._listen(False)
+        if composed:
+            if self.photo_session():
+                self.face("HAPPY")
+                self.say(L.QR_GUIDE)
         # 撮った組のほうを向いたまま、いなくなるのを待つ。先に正面へ戻ると、横にいた組が
         # 見えなくなって「もういない」と思い、同じ組を見つけ直して撮り続けてしまう
         self.return_position()
@@ -865,6 +905,9 @@ class Cameraman:
         self.chat(L.NEXT)
         self.wait_until_gone()
         self.face_front()
+        self.walking = False
+        if self.listener is not None:
+            self.listener.forget()  # 前の組の「歩いて」を次の組に持ち越さない
 
     def loop(self) -> None:
         failures = 0
